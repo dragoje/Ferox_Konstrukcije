@@ -1,28 +1,50 @@
 'use client'
 
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { Fragment, useState, useEffect, useRef } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import jsPDF from 'jspdf'
 import Shed3DVisualization from './Shed3DVisualization'
 import StuboviPlanView from './StuboviPlanView'
-import { STUBOVI_PO_DUZINI, BINDERI_PO_SIRINI, ROZNJACE, ANKER_PLOCA_CENA, ANKER_SRAFO_CENA, formatAnkerSrafOpis } from '@/data/konstrukcijaData'
+import { Card, Field, OptionButtons, Stepper, SuggestedLegend, Collapsible, CopyIcon, CheckIcon, DownloadIcon, PlusIcon } from './ui'
+import {
+  STUBOVI_PO_DUZINI,
+  BINDERI_PO_SIRINI,
+  ROZNJACE,
+  RESETKE,
+  RESETKA_VISINA,
+  ANKER_PLOCA_CENA,
+  ANKER_PLOCA_OPIS,
+  ANKER_SRAFO_CENA,
+  formatAnkerSrafOpis,
+} from '@/data/konstrukcijaData'
+import {
+  izracunajKonstrukciju,
+  getStubLengthFromShedHeight,
+  getWidthCategory,
+  getSuggestedStubIndex,
+  getSuggestedTipRoznjace,
+  getSuggestedBrojBindera,
+  getResetkeOpcije,
+  getSuggestedStubUzResetkeIndex,
+} from '@/lib/kalkulacija'
 import { addProjekat } from '@/lib/projektiStorage'
 
-// Helper function to format numbers with comma as thousand separator
-const formatPrice = (value) => {
-  return value.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-}
+const DEFAULT_CENA_PO_KG = 1.6
+const DEFAULT_CENA_MATERIJALA_PO_KG = 0.85
+const MAPS_LINK = 'https://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7'
 
-// Uvek zaokružuje na višu pedeseticu (npr. 5.201 → 5.250, 5.250 → 5.250)
-const roundUpTo50 = (value) => {
-  const amount = Math.round((Number(value) || 0) * 100) / 100
-  if (amount <= 0) return 0
-  return Math.ceil(amount / 50) * 50
-}
+// Broj sa zarezom kao separatorom hiljada (4,000.00)
+const formatPrice = (value) => value.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+const formatKg = (value) => Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 
 const VALID_HEIGHTS = Array.from({ length: 8 }, (_, i) => 2.5 + i * 0.5)
 
 const formatDimenzije = (l, w, h) => `${l}x${w}x${h}`
+
+const danasISO = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 const scrollToSection = (sectionId) => {
   document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -52,19 +74,41 @@ const parseDimenzije = (input) => {
   return { length, width, height }
 }
 
+const profilOpis = (p) => `${p.tip}×${p.debljina}`
+const formatM = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2))
+
+// "3 × 8 m" ili "2 × 8 m + 1 × 4 m" (dužine sa jedne strane × broj strana)
+// Srpska množina uz broj: 1 stub, 2–4 stuba, 5+ stubova (11–14 kao 5+)
+const sBrojem = (n, [jedan, dvaDoCetiri, pet]) => {
+  const d = n % 10
+  const s = n % 100
+  if (d === 1 && s !== 11) return `${n} ${jedan}`
+  if (d >= 2 && d <= 4 && (s < 12 || s > 14)) return `${n} ${dvaDoCetiri}`
+  return `${n} ${pet}`
+}
+
+const opisResetki = (duzine, strane) => {
+  const grupe = new Map()
+  for (const d of duzine) {
+    const key = formatM(Math.round(d * 100) / 100)
+    grupe.set(key, (grupe.get(key) || 0) + strane)
+  }
+  return [...grupe.entries()].map(([d, n]) => `${n} × ${d} m`).join(' + ')
+}
+
 export default function Kalkulator() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const [isAdmin, setIsAdmin] = useState(false)
   const [isLoaded, setIsLoaded] = useState(false)
   const capture3DRef = useRef(null)
+  const summaryRef = useRef(null)
+  const [summaryVisible, setSummaryVisible] = useState(true)
+
   const [showKreirajModal, setShowKreirajModal] = useState(false)
   const [kreirajNaziv, setKreirajNaziv] = useState('')
   const [kreirajRok, setKreirajRok] = useState('')
-  const [kreirajDatumPocetka, setKreirajDatumPocetka] = useState(() => {
-    const d = new Date()
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  })
+  const [kreirajDatumPocetka, setKreirajDatumPocetka] = useState(danasISO)
   const [kreirajMobil, setKreirajMobil] = useState('')
   const [kreirajNapomena, setKreirajNapomena] = useState('')
 
@@ -74,8 +118,7 @@ export default function Kalkulator() {
       setIsAdmin(true)
       localStorage.setItem('kalkulator_admin', 'true')
     } else {
-      const savedAdmin = localStorage.getItem('kalkulator_admin')
-      setIsAdmin(savedAdmin === 'true')
+      setIsAdmin(localStorage.getItem('kalkulator_admin') === 'true')
     }
     setIsLoaded(true)
   }, [searchParams])
@@ -86,299 +129,167 @@ export default function Kalkulator() {
     }
   }, [isAdmin, isLoaded, router])
 
-  // --- Šupa parametri ---
+  // --- Parametri hale ---
   const [width, setWidth] = useState(5)
   const [length, setLength] = useState(6)
   const [height, setHeight] = useState(2.5)
   const [padKrova, setPadKrova] = useState(1)
-  const [pricePerKg, setPricePerKg] = useState(1.6)
-  const [cenaMaterijalaPoKg, setCenaMaterijalaPoKg] = useState(0.85)
+  const [pricePerKg, setPricePerKg] = useState(DEFAULT_CENA_PO_KG)
+  const [cenaMaterijalaPoKg, setCenaMaterijalaPoKg] = useState(DEFAULT_CENA_MATERIJALA_PO_KG)
   const [projectName, setProjectName] = useState('')
-  const [povrsinaHale, setPovrsinaHale] = useState(0)
-  const [povrsinaKrova, setPovrsinaKrova] = useState(0)
-  const [cenaLimaPoKg, setCenaLimaPoKg] = useState(0)
-  const [cenaPanelPoM2, setCenaPanelPoM2] = useState(0)
   const [copiedNotification, setCopiedNotification] = useState(false)
   const [dimenzijeInput, setDimenzijeInput] = useState('')
   const [dimenzijeError, setDimenzijeError] = useState(null)
   const [dimenzijeConfirmed, setDimenzijeConfirmed] = useState(false)
 
+  // --- Izbor profila ---
+  const [selectedStubIndex, setSelectedStubIndex] = useState(0)
+  const [binderNivo, setBinderNivo] = useState(0) // indeks varijante: 0 = standardna nosivost
+  const [brojBindera, setBrojBindera] = useState(null) // null = predložena vrednost
+  const [tipRoznjace, setTipRoznjace] = useState('60x40')
+  const [ankerisanje, setAnkerisanje] = useState('bez') // 'bez' | 'sraf' | 'ploca'
+  const [ukljuciOtpad, setUkljuciOtpad] = useState(true) // otpad stubova 4,5 i 5 m po nabavnoj ceni
+  const [resetkeStrane, setResetkeStrane] = useState(0) // 0 = bez rešetki, 1 ili 2 duže strane
+  const [brojResetkiPoStrani, setBrojResetkiPoStrani] = useState(null) // null = najkraće rešetke
+  const [resetkaVisina, setResetkaVisina] = useState(RESETKA_VISINA.podrazumevana) // cm
+  const [resetkaNivo, setResetkaNivo] = useState(0)
+  const [stubUzResetkeIndex, setStubUzResetkeIndex] = useState(null) // null = predlog (jedan jači od glavnog)
+
+  const commitDimenzije = ({ length: newLength, width: newWidth, height: newHeight }) => {
+    if (newLength !== length) {
+      setBrojBindera(null)
+      setBrojResetkiPoStrani(null)
+    }
+    setLength(newLength)
+    setWidth(newWidth)
+    setHeight(newHeight)
+    setDimenzijeConfirmed(true)
+  }
+
+  // Dok se kuca: čim je unos ispravan, odmah preračunaj (bez prepisivanja polja)
+  const handleDimenzijeChange = (value) => {
+    setDimenzijeInput(value)
+    setDimenzijeError(null)
+    const result = parseDimenzije(value)
+    if (!result.error) commitDimenzije(result)
+  }
+
+  // Na Enter / izlazak iz polja: formatiraj unos ili prikaži grešku
   const applyDimenzije = (input) => {
-    const trimmed = input.trim()
-    if (!trimmed) {
+    const confirmedText = dimenzijeConfirmed ? formatDimenzije(length, width, height) : ''
+    if (!input.trim()) {
       setDimenzijeError(null)
-      setDimenzijeInput('')
+      setDimenzijeInput(confirmedText)
       return
     }
     const result = parseDimenzije(input)
     if (result.error) {
       setDimenzijeError(result.error)
-      setDimenzijeInput(dimenzijeConfirmed ? formatDimenzije(length, width, height) : '')
+      setDimenzijeInput(confirmedText)
       return
     }
-    const { length: newLength, width: newWidth, height: newHeight } = result
-    if (newLength !== length) setBrojBindera(null)
-    setLength(newLength)
-    setWidth(newWidth)
-    setHeight(newHeight)
-    setDimenzijeInput(formatDimenzije(newLength, newWidth, newHeight))
+    commitDimenzije(result)
+    setDimenzijeInput(formatDimenzije(result.length, result.width, result.height))
     setDimenzijeError(null)
-    setDimenzijeConfirmed(true)
   }
-
-  const handleDimenzijeBlur = () => applyDimenzije(dimenzijeInput)
 
   // --- Stubovi ---
-  const [selectedStubIndex, setSelectedStubIndex] = useState(0)
-  const [includeAnkerPloca, setIncludeAnkerPloca] = useState(false)
-  const [includeAnkerSraf, setIncludeAnkerSraf] = useState(true)
-
-  // Funkcija koja određuje dužinu stuba na osnovu visine hale
-  const getStubLengthFromShedHeight = (shedHeight) => {
-    if (shedHeight <= 2.5) return '2.5'
-    if (shedHeight <= 3) return '3'
-    if (shedHeight <= 4) return '4'
-    if (shedHeight <= 4.5) return '4.5'
-    if (shedHeight <= 5) return '5'
-    return '6'
-  }
-
-  // Određi dužinu stuba na osnovu visine hale
   const stubDuzina = getStubLengthFromShedHeight(height)
-
-  // Dostupne opcije za izabranu dužinu stuba
   const dostupniStubovi = STUBOVI_PO_DUZINI[stubDuzina] || []
   const selectedStub = dostupniStubovi[selectedStubIndex] || dostupniStubovi[0]
-  
-  // Predloženi index - uvek druga opcija (indeks 1), ili prva ako ima samo jedna opcija
-  const suggestedStubIndex = dostupniStubovi.length > 1 ? 1 : 0
+  const suggestedStubIndex = getSuggestedStubIndex(dostupniStubovi)
 
-  // Kada se promeni visina hale, automatski postavi predloženu opciju (druga opcija)
+  // Kada se promeni visina hale, izaberi predloženi stub
   useEffect(() => {
-    if (dostupniStubovi.length > 0) {
-      if (dostupniStubovi.length > 1) {
-        setSelectedStubIndex(1) // Druga opcija
-      } else {
-        setSelectedStubIndex(0) // Prva opcija ako ima samo jedna
-      }
-    }
-  }, [height, dostupniStubovi.length])
+    setSelectedStubIndex(getSuggestedStubIndex(STUBOVI_PO_DUZINI[getStubLengthFromShedHeight(height)] || []))
+    setStubUzResetkeIndex(null)
+  }, [height])
 
   // --- Binderi ---
-  const [binderType, setBinderType] = useState('standardni') // Za 8m+: "standardni" ili "jaci"
-
-  // Funkcija koja određuje širinu kategoriju
-  const getWidthCategory = (shedWidth) => {
-    if (shedWidth < 6) return '5'
-    if (shedWidth < 7) return '6'
-    if (shedWidth < 8) return '7'
-    if (shedWidth < 9) return '8'
-    if (shedWidth < 10) return '9'
-    if (shedWidth < 12) return '10'
-    if (shedWidth < 14) return '12'
-    if (shedWidth < 16) return '14'
-    return '16'
-  }
-
   const widthCategory = getWidthCategory(width)
-
-  // Funkcija koja proverava da li kategorija ima opcije standardni/jaci
-  const hasBinderTypeOptions = (category) => {
-    const categoryData = BINDERI_PO_SIRINI[category]
-    return categoryData && categoryData.standardni
-  }
-
-  // Automatski određujemo binderData na osnovu širine i izabranog tipa
-  const getBinderData = (category, type) => {
-    const categoryData = BINDERI_PO_SIRINI[category]
-    if (!categoryData) return null
-
-    // Ako ima standardni/jaci opcije, koristimo izabrani tip
-    if (categoryData.standardni) {
-      return categoryData[type] || categoryData.standardni
-    }
-    // Inače je direktno objekat
-    return categoryData
-  }
-
-  const binderData = getBinderData(widthCategory, binderType)
+  const binderVarijante = BINDERI_PO_SIRINI[widthCategory] || []
+  const binderData = binderVarijante[Math.min(binderNivo, binderVarijante.length - 1)] || null
   const dostupniBinderi = binderData?.profili || []
 
-  // Resetuj tip na standardni kada se promeni širina na kategoriju bez opcija
-  useEffect(() => {
-    if (!hasBinderTypeOptions(widthCategory)) {
-      setBinderType('standardni')
-    }
-  }, [widthCategory])
-
-  // --- Roznjace ---
-  const [tipRoznjace, setTipRoznjace] = useState('60x40')
-
-  // --- Broj bindera (editable) ---
-  const [brojBindera, setBrojBindera] = useState(null) // null means use calculated value
-
-  // Izračunaj predloženi broj bindera (minimum 2)
-  const suggestedBrojBindera = Math.max(2, Math.ceil(length / 4) + 1)
-
-  // Koristi korisnikov unos ili predloženu vrednost (minimum 2)
+  const suggestedBrojBindera = getSuggestedBrojBindera(length)
   const finalBrojBindera = Math.max(2, brojBindera !== null ? brojBindera : suggestedBrojBindera)
-  
-  // Izračunaj razmak između stubova (razmak = dužina / (broj bindera - 1))
   const razmakIzmedjuStubova = finalBrojBindera > 1 ? length / (finalBrojBindera - 1) : length
-  
-  // Automatski određuj predloženi tip rožnjače na osnovu razmaka između stubova
-  const suggestedTipRoznjace = useMemo(() => {
-    if (razmakIzmedjuStubova <= 3) {
-      return '60x40'
-    } else if (razmakIzmedjuStubova <= 4) {
-      return '80x40'
-    } else {
-      return '100x50'
-    }
-  }, [razmakIzmedjuStubova])
-  
-  // Kada se promeni razmak između stubova, automatski ažuriraj tip rožnjače
+
+  // --- Rožnjače: predlog prati razmak između stubova ---
+  const suggestedTipRoznjace = getSuggestedTipRoznjace(razmakIzmedjuStubova)
   useEffect(() => {
     setTipRoznjace(suggestedTipRoznjace)
   }, [suggestedTipRoznjace])
+  const roznjacaData = ROZNJACE[tipRoznjace]?.['2.8'] || null
 
-  // Kada se promeni dužina, ažuriraj predlog (samo ako korisnik nije ručno uneo vrednost)
+  // --- Ankerisanje ---
+  const includeAnkerPloca = ankerisanje === 'ploca'
+  const includeAnkerSraf = ankerisanje === 'sraf'
+  const ankerPlocaCenaPoStubu = selectedStub ? ANKER_PLOCA_CENA[selectedStub.tip] || 0 : 0
+  const ankerSrafData = selectedStub ? ANKER_SRAFO_CENA.find((item) => item.tip === selectedStub.tip) || null : null
+
+  // --- Rešetke: podela strane, i stubovi na njihovim krajevima (mogu biti jači) ---
+  const resetkeOpcije = getResetkeOpcije(finalBrojBindera, length)
+  const glavniStubIndex = dostupniStubovi[selectedStubIndex] ? selectedStubIndex : 0
+  const suggestedStubUzResetkeIndex = getSuggestedStubUzResetkeIndex(dostupniStubovi, glavniStubIndex)
+  const stubUzResetkeIdx = Math.min(stubUzResetkeIndex ?? suggestedStubUzResetkeIndex, Math.max(0, dostupniStubovi.length - 1))
+  const stubUzResetke = dostupniStubovi[stubUzResetkeIdx] || selectedStub
+  const ankerSrafDataUzResetke = stubUzResetke ? ANKER_SRAFO_CENA.find((item) => item.tip === stubUzResetke.tip) || null : null
+
+  const calculations = izracunajKonstrukciju({
+    length,
+    width,
+    padKrova,
+    brojBindera: finalBrojBindera,
+    stub: selectedStub,
+    binder: binderData,
+    roznjaca: roznjacaData,
+    pricePerKg,
+    cenaMaterijalaPoKg,
+    ankerPlocaCena: ankerPlocaCenaPoStubu,
+    ankerSrafData,
+    includeAnkerPloca,
+    includeAnkerSraf,
+    ukljuciOtpad,
+    resetka: RESETKE[resetkaNivo],
+    resetkeStrane,
+    brojResetkiPoStrani,
+    resetkaVisinaCm: resetkaVisina,
+    stubUzResetke,
+    ankerPlocaCenaUzResetke: stubUzResetke ? ANKER_PLOCA_CENA[stubUzResetke.tip] || 0 : 0,
+    ankerSrafDataUzResetke,
+  })
+  const resetkaData = RESETKE[resetkaNivo]
+  const otpadMetara = 6 - parseFloat(stubDuzina)
+  const imaStubovaUzResetke = calculations.brojStubovaUzResetke > 0
+  const stubOpis = (st) => (st ? `${st.tip} x ${st.debljina}` : '')
+  const stubUzResetkeDrugaciji = imaStubovaUzResetke && stubUzResetke !== selectedStub
+  const resetkaKgPoM = calculations.ukupnaDuzinaResetki > 0 ? calculations.ukupnaTezinaResetki / calculations.ukupnaDuzinaResetki : 0
+  const resetkeMaseOpis = () => {
+    const vidjeno = new Map()
+    calculations.resetkeDuzine.forEach((d, i) => vidjeno.set(formatM(Math.round(d * 100) / 100), calculations.resetkeMase[i]))
+    return [...vidjeno.entries()].map(([d, m]) => `${d} m = ${m} kg`).join(', ')
+  }
+
+  // Donja traka sa cenom se pojavljuje tek kada rezime nije na ekranu
   useEffect(() => {
-    // Ako korisnik nije ručno uneo vrednost, koristi predloženu
-    if (brojBindera === null) {
-      // State će se automatski ažurirati kroz finalBrojBindera
-    }
-  }, [length, brojBindera])
-
-  // --- Kalkulacije ---
-  const calculations = useMemo(() => {
-    const brojStubova = finalBrojBindera * 2
-
-    if (!selectedStub) {
-      return {
-        brojBindera: 0,
-        brojStubova: 0,
-        tezinaStuba: 0,
-        ukupnaTezinaStubova: 0,
-        cenaPloca: 0,
-        ankerPlocaCena: 0,
-        ukupnaCenaAnkerPloca: 0,
-        ukupnaCenaStubova: 0,
-        ukupanBrojRoznjaca: 0,
-        tezinaBindera: 0,
-        ukupnaTezinaBindera: 0,
-        ukupnaCenaBindera: 0,
-        cenaRoznjace: 0,
-        tezinaRoznjace: 0,
-        ukupnaCenaRoznjaca: 0,
-        ukupnaTezinaRoznjaca: 0,
-        ukupnaTezina: 0,
-        ukupnaCena: 0,
-        povrsinaHale: 0,
-        cenaPoMetru: 0,
-        cenaKrova: 0,
-        cenaPanel: 0,
-        ukupnaCenaDodatnihTroskova: 0
-      }
-    }
-
-    const tezinaStuba = selectedStub.tezina + (selectedStub.dodatnaTezina || 0)
-    const cenaPloca = selectedStub.ploca
-    // Cena stubova: osnovna težina * pricePerKg + dodatna težina * cenaMaterijalaPoKg + ploča
-    const dodatnaTezina = selectedStub.dodatnaTezina || 0
-    const cenaOsnovneTezine = selectedStub.tezina * pricePerKg
-    const cenaDodatneTezine = dodatnaTezina * cenaMaterijalaPoKg
-
-    // Anker ploča cena (po dimenzijama stubova)
-    const ankerPlocaCena = ANKER_PLOCA_CENA[selectedStub.tip] || 0
-    const ukupnaCenaAnkerPloca = includeAnkerPloca ? ankerPlocaCena * brojStubova : 0
-    
-    // Anker šraf cena (po dimenzijama stubova)
-    const ankerSrafData = ANKER_SRAFO_CENA.find(item => item.tip === selectedStub.tip) || null
-    const ankerSrafCena = ankerSrafData?.cena || 0
-    const ukupnaCenaAnkerSraf = includeAnkerSraf ? ankerSrafCena * brojStubova : 0
-
-    const ukupnaCenaStubova = brojStubova * (cenaOsnovneTezine + cenaDodatneTezine + cenaPloca) + ukupnaCenaAnkerPloca + ukupnaCenaAnkerSraf
-    const ukupnaTezinaStubova = tezinaStuba * brojStubova
-
-    // Izračunaj binderData unutar useMemo
-    const currentWidthCategory = getWidthCategory(width)
-    const categoryData = BINDERI_PO_SIRINI[currentWidthCategory]
-    const currentBinderData = categoryData?.standardni
-      ? (categoryData[binderType] || categoryData.standardni)
-      : categoryData
-
-    // Težina bindera po komadu
-    const tezinaBinderaPoKomadu = currentBinderData?.masa || 0
-    const ukupnaCenaBindera = tezinaBinderaPoKomadu * pricePerKg * finalBrojBindera
-    const ukupnaTezinaBindera = tezinaBinderaPoKomadu * finalBrojBindera
-
-    // Broj rožnjača po binderu (određen na osnovu širine i pada krova)
-    const brojRoznjacaPoBinderu = currentBinderData?.roznjace?.[padKrova.toString()] || 0
-    // Ukupan broj rožnjača = broj po binderu * dužina hale
-    const ukupanBrojRoznjaca = brojRoznjacaPoBinderu * length
-
-    // Podaci rožnjače na osnovu izabranog tipa
-    const roznjacaData = ROZNJACE[tipRoznjace]?.['2.8'] || { masa: 0, cenaPoMetru: 0 }
-    const cenaRoznjace = roznjacaData.cenaPoMetru
-    const tezinaRoznjace = roznjacaData.masa
-    const ukupnaCenaRoznjaca = cenaRoznjace * ukupanBrojRoznjaca
-    const ukupnaTezinaRoznjaca = tezinaRoznjace * ukupanBrojRoznjaca
-
-    const ukupnaTezina = ukupnaTezinaStubova + ukupnaTezinaBindera + ukupnaTezinaRoznjaca
-    const ukupnaCenaBezAnkerPloca = ukupnaCenaStubova + ukupnaCenaBindera + ukupnaCenaRoznjaca - ukupnaCenaAnkerPloca - ukupnaCenaAnkerSraf
-    const ukupnaCenaPreZaokruzivanja = ukupnaCenaStubova + ukupnaCenaBindera + ukupnaCenaRoznjaca
-    const ukupnaCena = roundUpTo50(ukupnaCenaPreZaokruzivanja)
-
-    const povrsinaHale = length * width
-    const cenaPoMetru = ukupnaCena / povrsinaHale
-    const cenaKrova = povrsinaKrova * cenaLimaPoKg
-    const cenaPanel = povrsinaKrova * cenaPanelPoM2
-    const ukupnaCenaDodatnihTroskova = cenaKrova + cenaPanel
-
-    return {
-      brojBindera: finalBrojBindera,
-      brojStubova,
-      tezinaStuba,
-      ukupnaTezinaStubova,
-      cenaPloca,
-      ankerPlocaCena,
-      ukupnaCenaAnkerPloca,
-      ankerSrafCena,
-      ankerSrafData,
-      ukupnaCenaAnkerSraf,
-      ukupnaCenaStubova,
-      ukupanBrojRoznjaca,
-      tezinaBindera: tezinaBinderaPoKomadu,
-      ukupnaTezinaBindera,
-      ukupnaCenaBindera,
-      cenaRoznjace,
-      tezinaRoznjace,
-      ukupnaCenaRoznjaca,
-      ukupnaTezinaRoznjaca,
-      ukupnaCena, // sa anker pločom
-      ukupnaCenaBezAnkerPloca, // bez anker ploče
-      povrsinaHale,
-      ukupnaTezina,
-      cenaPoMetru,
-      cenaKrova,
-      cenaPanel,
-      ukupnaCenaDodatnihTroskova
-    }
-  }, [length, selectedStub, width, binderType, padKrova, pricePerKg, cenaMaterijalaPoKg, tipRoznjace, finalBrojBindera, includeAnkerPloca, includeAnkerSraf, cenaLimaPoKg, cenaPanelPoM2, povrsinaKrova])
+    const el = summaryRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => setSummaryVisible(entry.isIntersecting), { threshold: 0.15 })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isLoaded, isAdmin])
 
   // Funkcija za eksport u PDF
   const exportToPDF = () => {
     const doc = new jsPDF()
     let yPos = 20
 
-    // Naslov
     doc.setFontSize(20)
     doc.setFont('helvetica', 'bold')
     doc.text('Kalkulator hale - Izveštaj', 105, yPos, { align: 'center' })
     yPos += 10
 
-    // Naziv projekta (ako postoji)
     if (projectName.trim()) {
       doc.setFontSize(14)
       doc.setFont('helvetica', 'bold')
@@ -386,7 +297,6 @@ export default function Kalkulator() {
       yPos += 10
     }
 
-    // Datum
     doc.setFontSize(10)
     doc.setFont('helvetica', 'normal')
     doc.text(`Datum: ${new Date().toLocaleDateString('sr-RS')}`, 105, yPos, { align: 'center' })
@@ -417,10 +327,15 @@ export default function Kalkulator() {
     if (selectedStub) {
       doc.text(`Tip: ${selectedStub.tip} x ${selectedStub.debljina}`, 20, yPos)
       doc.text(`Dužina stuba: ${stubDuzina}m`, 20, yPos + 5)
-      const totalWeight = selectedStub.tezina + (selectedStub.dodatnaTezina || 0)
-      doc.text(`Težina po stubu: ${totalWeight}kg`, 20, yPos + 10)
+      doc.text(`Težina po stubu: ${calculations.tezinaStuba}kg`, 20, yPos + 10)
       doc.text(`Ukupna težina stubova: ${calculations.ukupnaTezinaStubova.toFixed(2)}kg`, 20, yPos + 15)
-      doc.text(`Broj stubova: ${calculations.brojStubova}`, 20, yPos + 20)
+      doc.text(
+        imaStubovaUzResetke
+          ? `Broj stubova: ${calculations.brojStubova} (${calculations.brojStubovaUzResetke} uz rešetke: ${stubOpis(stubUzResetke)}, ${calculations.tezinaStubaUzResetke}kg)`
+          : `Broj stubova: ${calculations.brojStubova}`,
+        20,
+        yPos + 20
+      )
       doc.text(`Cena ploce: ${calculations.cenaPloca}€`, 20, yPos + 25)
       let currentYPos = yPos + 30
       if (includeAnkerPloca && calculations.ankerPlocaCena > 0) {
@@ -428,14 +343,11 @@ export default function Kalkulator() {
         doc.text(`Ukupna cena anker ploča: ${calculations.ukupnaCenaAnkerPloca.toFixed(2)}€`, 20, currentYPos + 5)
         currentYPos += 10
       }
-      if (includeAnkerSraf && calculations.ankerSrafCena > 0) {
-        const ankerSrafDataForPDF = ANKER_SRAFO_CENA.find(item => item.tip === selectedStub.tip)
-        if (ankerSrafDataForPDF) {
-          doc.text(`Anker šrafovi (${selectedStub.tip}): ${calculations.ankerSrafCena}€ po komadu`, 20, currentYPos)
-          doc.text(`Opis: ${formatAnkerSrafOpis(ankerSrafDataForPDF)}`, 20, currentYPos + 5)
-          doc.text(`Ukupna cena anker šrafova: ${calculations.ukupnaCenaAnkerSraf.toFixed(2)}€`, 20, currentYPos + 10)
-          currentYPos += 15
-        }
+      if (includeAnkerSraf && calculations.ankerSrafCena > 0 && calculations.ankerSrafData) {
+        doc.text(`Anker šrafovi (${selectedStub.tip}): ${calculations.ankerSrafCena}€ po komadu`, 20, currentYPos)
+        doc.text(`Opis: ${formatAnkerSrafOpis(calculations.ankerSrafData)}`, 20, currentYPos + 5)
+        doc.text(`Ukupna cena anker šrafova: ${calculations.ukupnaCenaAnkerSraf.toFixed(2)}€`, 20, currentYPos + 10)
+        currentYPos += 15
       }
       doc.text(`Ukupna cena stubova: ${calculations.ukupnaCenaStubova.toFixed(2)}€`, 20, currentYPos)
     }
@@ -449,22 +361,17 @@ export default function Kalkulator() {
     doc.setFontSize(10)
     doc.setFont('helvetica', 'normal')
     if (binderData) {
-      const currentWidthCategory = getWidthCategory(width)
-      const hasOptions = BINDERI_PO_SIRINI[currentWidthCategory]?.standardni
-      if (hasOptions) {
-        doc.text(`Tip: ${binderType === 'standardni' ? 'Standardna nosivost' : 'Veća nosivost'}`, 20, yPos)
-        yPos += 5
-      }
+      doc.text(`Tip: ${binderData.nosivost} nosivost`, 20, yPos)
+      yPos += 5
       doc.text(`Masa bindera: ${binderData.masa}kg`, 20, yPos)
       doc.text(`Broj bindera: ${calculations.brojBindera}`, 20, yPos + 5)
-      doc.text(`Broj roznjaca po binderu: ${binderData.roznjace?.[padKrova.toString()] || 0} kom`, 20, yPos + 10)
+      doc.text(`Broj roznjaca po binderu: ${calculations.brojRoznjacaPoBinderu} kom`, 20, yPos + 10)
       doc.text(`Ukupna težina bindera: ${calculations.ukupnaTezinaBindera.toFixed(2)}kg`, 20, yPos + 15)
       doc.text(`Ukupna cena bindera: ${calculations.ukupnaCenaBindera.toFixed(2)}€`, 20, yPos + 20)
       yPos += 25
-      // Lista profila
       doc.text('Profili:', 20, yPos)
       yPos += 5
-      dostupniBinderi.forEach((binder, index) => {
+      dostupniBinderi.forEach((binder) => {
         doc.text(`  • ${binder.tip} x ${binder.debljina} - ${binder.duzina}m`, 20, yPos)
         yPos += 5
       })
@@ -486,19 +393,39 @@ export default function Kalkulator() {
     doc.text(`Ukupna cena roznjaca: ${calculations.ukupnaCenaRoznjaca.toFixed(2)}€`, 20, yPos + 25)
     yPos += 30
 
-    // Ukupna cena
+    if (calculations.brojResetki > 0) {
+      if (yPos > 235) {
+        doc.addPage()
+        yPos = 20
+      }
+      doc.setFontSize(14)
+      doc.setFont('helvetica', 'bold')
+      doc.text('Resetkasti nosaci', 20, yPos)
+      yPos += 8
+      doc.setFontSize(10)
+      doc.setFont('helvetica', 'normal')
+      doc.text(`Tip: ${resetkaData.nosivost} nosivost (${resetkaData.profili.map((p) => `${p.tip} x ${p.debljina}`).join(' + ')})`, 20, yPos)
+      doc.text(`Komada: ${opisResetki(calculations.resetkeDuzine, calculations.straneSaResetkama)}`, 20, yPos + 5)
+      doc.text(`Visina: ${resetkaVisina} cm · mase: ${resetkeMaseOpis()}`, 20, yPos + 10)
+      doc.text(`Ukupna težina: ${calculations.ukupnaTezinaResetki.toFixed(2)}kg`, 20, yPos + 15)
+      doc.text(`Ukupna cena resetki: ${calculations.ukupnaCenaResetki.toFixed(2)}€`, 20, yPos + 20)
+      yPos += 30
+    }
+    if (yPos > 280) {
+      doc.addPage()
+      yPos = 20
+    }
+
     doc.setFontSize(16)
     doc.setFont('helvetica', 'bold')
     doc.text(`UKUPNA CENA: ${calculations.ukupnaCena.toFixed(2)}€`, 105, yPos, { align: 'center' })
 
-    // Sačuvaj PDF
     const dateStr = new Date().toISOString().split('T')[0]
     const namePart = projectName.trim() ? `_${projectName.trim().replace(/[^a-zA-Z0-9]/g, '_')}` : ''
-    const fileName = `Kalkulator_hale${namePart}_${dateStr}.pdf`
-    doc.save(fileName)
+    doc.save(`Kalkulator_hale${namePart}_${dateStr}.pdf`)
   }
 
-  // Funkcija za formatiranje ponude u tekst za email
+  // Tekst ponude za email / poruku (isti tekst se prikazuje i u pregledu)
   const formatPonudaForEmail = () => {
     let ponudaText = ''
 
@@ -507,40 +434,55 @@ export default function Kalkulator() {
 
     ponudaText += 'Profili za konstrukciju:\n'
     if (selectedStub) {
-      ponudaText += `Stubovi: ${selectedStub.tip} x ${selectedStub.debljina}\n`
+      ponudaText += `Stubovi: ${stubOpis(selectedStub)}\n`
+      if (stubUzResetkeDrugaciji) ponudaText += `Stubovi uz rešetke: ${stubOpis(stubUzResetke)}\n`
     }
-    if (binderData && dostupniBinderi.length > 0) {
+    if (dostupniBinderi.length > 0) {
       ponudaText += `Binderi: ${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}\n`
     }
-    if (tipRoznjace && ROZNJACE[tipRoznjace]) {
+    if (roznjacaData) {
       ponudaText += `Rožnjače: ${tipRoznjace} x 2.8mm\n`
     }
+    if (calculations.brojResetki > 0) {
+      ponudaText += `Rešetkasti nosači: ${resetkaData.profili[0].tip} x ${resetkaData.profili[0].debljina}, visina ${resetkaVisina} cm\n`
+    }
 
-    ponudaText += `\nUkupno ima ${calculations.brojStubova} stubova i ${calculations.brojBindera} bindera.\n\n`
+    const stuboviTekst = sBrojem(calculations.brojStubova, ['stub', 'stuba', 'stubova'])
+    const binderiTekst = sBrojem(calculations.brojBindera, ['binder', 'bindera', 'bindera'])
+    ponudaText += calculations.brojResetki > 0
+      ? `\nUkupno ima ${stuboviTekst}, ${binderiTekst} i ${sBrojem(calculations.brojResetki, ['rešetkasti nosač', 'rešetkasta nosača', 'rešetkastih nosača'])} (${opisResetki(calculations.resetkeDuzine, calculations.straneSaResetkama)}).\n\n`
+      : `\nUkupno ima ${stuboviTekst} i ${binderiTekst}.\n\n`
 
     ponudaText += 'Stubovi i binderi se spajaju šrafovima, dok se rožnjače vare za L-profile koji su postavljeni na bindere.\n\n'
 
-    if (includeAnkerSraf) {
-      ponudaText += `Uz konstrukciju dolaze šrafovi za bindere i anker šrafovi za beton (${formatAnkerSrafOpis(calculations.ankerSrafData)}). Takođe dolazi tehnički crtež sa dimenzijama i rasporedom montaže stubova.\n\n`
-    }
+    const srafOpisi = [...new Set([
+      formatAnkerSrafOpis(calculations.ankerSrafData),
+      ...(imaStubovaUzResetke ? [formatAnkerSrafOpis(ankerSrafDataUzResetke)] : []),
+    ])]
+    const ankeriDeo = includeAnkerSraf
+      ? ` i anker šrafovi za beton (${srafOpisi.join(' i ')})`
+      : includeAnkerPloca
+        ? ` i anker ploče za betoniranje (${ANKER_PLOCA_OPIS})`
+        : ''
+    ponudaText += `Uz konstrukciju dolaze šrafovi za bindere${ankeriDeo}. Takođe dolazi tehnički crtež sa dimenzijama i rasporedom montaže stubova.\n\n`
 
     ponudaText += 'Kompletna konstrukcija je zaštićena i ofarbana u dve ruke osnovnom antikorozivnom farbom.\n\n'
 
     ponudaText += 'Prevoz i montaža nisu uključeni u cenu.\nMontažu ne radimo, ali po potrebi možemo organizovati prevoz.\n\n'
-    ponudaText += 'Naša proizvodnja je u Čačku\n\nhttps://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7'
+    ponudaText += `Naša proizvodnja je u Čačku\n\n${MAPS_LINK}`
 
     return ponudaText
   }
 
-  // Funkcija za kopiranje ponude u clipboard
   const copyPonudaToClipboard = async () => {
     const ponudaText = formatPonudaForEmail()
+    const showCopied = () => {
+      setCopiedNotification(true)
+      setTimeout(() => setCopiedNotification(false), 2000)
+    }
     try {
       await navigator.clipboard.writeText(ponudaText)
-      setCopiedNotification(true)
-      setTimeout(() => {
-        setCopiedNotification(false)
-      }, 2000)
+      showCopied()
     } catch (err) {
       console.error('Greška pri kopiranju:', err)
       // Fallback za starije pretraživače
@@ -552,15 +494,21 @@ export default function Kalkulator() {
       textArea.select()
       try {
         document.execCommand('copy')
-        setCopiedNotification(true)
-        setTimeout(() => {
-          setCopiedNotification(false)
-        }, 2000)
-      } catch (err) {
-        console.error('Greška pri kopiranju (fallback):', err)
+        showCopied()
+      } catch (fallbackErr) {
+        console.error('Greška pri kopiranju (fallback):', fallbackErr)
       }
       document.body.removeChild(textArea)
     }
+  }
+
+  const resetKreirajForm = () => {
+    setShowKreirajModal(false)
+    setKreirajNaziv('')
+    setKreirajRok('')
+    setKreirajDatumPocetka(danasISO())
+    setKreirajMobil('')
+    setKreirajNapomena('')
   }
 
   const kreirajProjekatIzKalkulatora = async (e) => {
@@ -573,7 +521,7 @@ export default function Kalkulator() {
       brojBindera: calculations.brojBindera,
       ukupanBrojRoznjaca: calculations.ukupanBrojRoznjaca,
       tipStubova: selectedStub ? `${selectedStub.tip} x ${selectedStub.debljina}` : null,
-      tipBindera: binderData && dostupniBinderi.length > 0 ? `${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}` : null,
+      tipBindera: dostupniBinderi.length > 0 ? `${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}` : null,
       tipRoznjaca: tipRoznjace ? `${tipRoznjace} x 2.8mm` : null,
       ukupnaTezina: calculations.ukupnaTezina,
       ukupnaTezinaStubova: calculations.ukupnaTezinaStubova,
@@ -588,6 +536,15 @@ export default function Kalkulator() {
       includeAnkerSraf,
       ukupnaCenaAnkerPloca: calculations.ukupnaCenaAnkerPloca,
       ukupnaCenaAnkerSraf: calculations.ukupnaCenaAnkerSraf,
+      ukljuciOtpad,
+      brojResetki: calculations.brojResetki,
+      resetke: calculations.brojResetki > 0 ? opisResetki(calculations.resetkeDuzine, calculations.straneSaResetkama) : null,
+      tipResetki: calculations.brojResetki > 0 ? `${resetkaData.profili[0].tip} x ${resetkaData.profili[0].debljina}, visina ${resetkaVisina} cm` : null,
+      visinaResetkeCm: calculations.brojResetki > 0 ? resetkaVisina : null,
+      brojStubovaUzResetke: calculations.brojStubovaUzResetke,
+      tipStubovaUzResetke: imaStubovaUzResetke ? stubOpis(stubUzResetke) : null,
+      cenaResetki: calculations.ukupnaCenaResetki,
+      ukupnaTezinaResetki: calculations.ukupnaTezinaResetki,
     }
     const novi = {
       id: crypto.randomUUID(),
@@ -605,15 +562,7 @@ export default function Kalkulator() {
     }
     try {
       await addProjekat(novi)
-      setShowKreirajModal(false)
-      setKreirajNaziv('')
-      setKreirajRok('')
-      setKreirajDatumPocetka((() => {
-        const d = new Date()
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-      })())
-      setKreirajMobil('')
-      setKreirajNapomena('')
+      resetKreirajForm()
       router.push('/admin/projekti')
     } catch (err) {
       console.error('Greška pri kreiranju projekta:', err)
@@ -625,738 +574,565 @@ export default function Kalkulator() {
     return null
   }
 
+  const padKrovaTekst = padKrova === 1 ? 'jedna voda' : 'dve vode'
+  const ponudaParagrafi = formatPonudaForEmail().split('\n\n')
+  const ceneIzmenjene = pricePerKg !== DEFAULT_CENA_PO_KG || cenaMaterijalaPoKg !== DEFAULT_CENA_MATERIJALA_PO_KG
+
+  const brojBinderaOpcije = []
+  for (let i = Math.max(2, suggestedBrojBindera - 2); i <= suggestedBrojBindera + 2; i++) {
+    brojBinderaOpcije.push({ value: i, label: String(i), suggested: i === suggestedBrojBindera })
+  }
+
+  const ankerOpcije = [
+    { value: 'bez', label: 'Bez ankera' },
+    { value: 'sraf', label: 'Anker šrafovi', sub: ankerSrafData ? `${ankerSrafData.cena} €/stub` : null, disabled: !ankerSrafData },
+    { value: 'ploca', label: 'Anker ploča', sub: ankerPlocaCenaPoStubu ? `${ankerPlocaCenaPoStubu} €/stub` : null, disabled: !ankerPlocaCenaPoStubu },
+  ]
+
+  const kopirajDugme = (className) => (
+    <button
+      type="button"
+      onClick={copyPonudaToClipboard}
+      className={`inline-flex items-center justify-center gap-2 rounded-lg font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 ${
+        copiedNotification ? 'bg-green-700 text-white' : 'bg-gray-900 text-white hover:bg-gray-800'
+      } ${className}`}
+    >
+      {copiedNotification ? <CheckIcon /> : <CopyIcon />}
+      {copiedNotification ? 'Kopirano!' : 'Kopiraj ponudu'}
+    </button>
+  )
+
   return (
-    <div className="p-8 max-w-6xl mx-auto bg-gray-50 min-h-screen font-sans text-gray-800">
-      <h1 className="text-4xl font-bold mb-8 text-center text-gray-900">Kalkulator</h1>
+    <div className="bg-gray-100 min-h-screen font-sans text-gray-800">
+      <div className="mx-auto max-w-6xl px-4 pt-6 sm:pt-8">
+        <h1 className="mb-5 text-2xl font-bold text-gray-900">Kalkulator hale</h1>
 
-      {/* Hale parametri */}
-      <section className="mb-4 p-4 rounded-lg shadow-md" style={{ backgroundColor: '#F0F0F0' }}>
-        <h2 className="text-lg font-semibold mb-2">Parametri hale</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="flex flex-col text-sm">
-            Dimenzije hale (D × Š × V)
-            <input
-              type="text"
-              className={`mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900 ${dimenzijeError ? 'border-red-500' : ''}`}
-              value={dimenzijeInput}
-              onChange={e => {
-                setDimenzijeInput(e.target.value)
-                setDimenzijeError(null)
-              }}
-              onBlur={handleDimenzijeBlur}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  applyDimenzije(dimenzijeInput)
-                  e.target.blur()
-                }
-              }}
-              placeholder="npr. 20x6x3"
-            />
-            {dimenzijeError ? (
-              <p className="text-xs text-red-600 mt-1">{dimenzijeError}</p>
-            ) : dimenzijeConfirmed ? (
-              <p className="text-xs text-gray-600 mt-1">
-                Dužina: <strong>{length}m</strong> · Širina: <strong>{width}m</strong> · Visina: <strong>{height}m</strong>
-              </p>
-            ) : null}
-          </label>
-          <label className="flex flex-col text-sm">
-            Pad krova
-            <select className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900" value={padKrova} onChange={e => setPadKrova(parseInt(e.target.value))}>
-              <option value={1}>Jedna voda</option>
-              <option value={2}>Dve vode</option>
-            </select>
-          </label>
-        </div>
-        {isAdmin && (
-          <div className="mt-3 flex flex-col items-center gap-2">
-            <button
-              type="button"
-              onClick={copyPonudaToClipboard}
-              className="px-4 py-2 bg-gray-900 text-white rounded-md hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 flex items-center gap-2 text-sm"
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+          {/* Konfiguracija */}
+          <Card title="Konfiguracija" actions={<SuggestedLegend />}>
+            <Field
+              label="Dimenzije hale"
+              hint={
+                dimenzijeError ? (
+                  <span className="text-red-600">{dimenzijeError}</span>
+                ) : dimenzijeConfirmed ? (
+                  <>
+                    Dužina <strong className="text-gray-700">{length} m</strong> · Širina <strong className="text-gray-700">{width} m</strong> · Visina <strong className="text-gray-700">{height} m</strong>
+                  </>
+                ) : (
+                  'Dužina × širina × visina u metrima, npr. 20x6x3'
+                )
+              }
             >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-              </svg>
-              {copiedNotification ? 'Kopirano!' : 'Kopiraj ponudu'}
-            </button>
-            <div className="flex w-full max-w-xl gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => scrollToSection('sekcija-ponuda')}
-                className="flex-1 min-w-[120px] px-3 py-2 text-sm font-medium text-gray-800 bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors"
-              >
-                Idi na ponudu
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('sekcija-3d')}
-                className="flex-1 min-w-[120px] px-3 py-2 text-sm font-medium text-gray-800 bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors"
-              >
-                Idi na 3D prikaz
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('sekcija-plan-stubova')}
-                className="flex-1 min-w-[120px] px-3 py-2 text-sm font-medium text-gray-800 bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors"
-              >
-                Plan stubova
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+              <input
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                className={`w-full rounded-lg border px-3 py-2 text-lg font-semibold tabular-nums tracking-wide focus:outline-none focus:ring-2 focus:ring-gray-900 sm:max-w-xs ${
+                  dimenzijeError ? 'border-red-500' : 'border-gray-300'
+                }`}
+                value={dimenzijeInput}
+                onChange={(e) => handleDimenzijeChange(e.target.value)}
+                onBlur={() => applyDimenzije(dimenzijeInput)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    applyDimenzije(dimenzijeInput)
+                    e.target.blur()
+                  }
+                }}
+                placeholder="20x6x3"
+                aria-label="Dimenzije hale (dužina x širina x visina)"
+              />
+            </Field>
 
-      {/* Stubovi, Binderi i Roznjace */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
-        {/* Stubovi */}
-        <section className="p-4 rounded-lg shadow-md" style={{ backgroundColor: 'rgba(185, 28, 28, 0.1)' }}>
-          <h2 className="text-lg font-semibold mb-2">Stubovi</h2>
-          {isAdmin && (<div className="mb-2">
-            <p className="text-sm text-gray-600">
-              Visina hale: <strong>{height}m</strong> → Dužina stuba: <strong>{stubDuzina}m</strong>
-            </p>
-          </div>)}
-          <div className="grid grid-cols-1 gap-3">
-            <label className="flex flex-col text-sm">
-              Tip stuba i debljina
-              <select
-                className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900 w-full"
+            <Field label="Pad krova">
+              <div className="sm:max-w-xs">
+                <OptionButtons
+                  ariaLabel="Pad krova"
+                  stretch
+                  value={padKrova}
+                  onChange={setPadKrova}
+                  options={[
+                    { value: 1, label: 'Jedna voda' },
+                    { value: 2, label: 'Dve vode' },
+                  ]}
+                />
+              </div>
+            </Field>
+
+            <Field
+              label="Stubovi"
+              hint={
+                selectedStub && (
+                  <>
+                    Dužina stuba {stubDuzina} m · {calculations.tezinaStuba} kg po stubu · ploča {selectedStub.ploca} € ·{' '}
+                    {imaStubovaUzResetke ? `${calculations.brojStubovaObicnih} kom + ${calculations.brojStubovaUzResetke} uz rešetke` : `${calculations.brojStubova} kom`}
+                  </>
+                )
+              }
+            >
+              <OptionButtons
+                ariaLabel="Profil stuba"
                 value={selectedStubIndex}
-                onChange={e => setSelectedStubIndex(parseInt(e.target.value))}
-              >
-                {dostupniStubovi.map((stub, index) => {
-                  return (
-                    <option key={index} value={index}>
-                      {stub.tip} x {stub.debljina} {index === suggestedStubIndex ? '(predloženo)' : ''}
-                    </option>
-                  )
-                })}
-              </select>
-              {dostupniStubovi.length > 0 && (
-                <p className="text-xs text-gray-500 mt-1">
-                  Predloženo: {dostupniStubovi[suggestedStubIndex]?.tip} x {dostupniStubovi[suggestedStubIndex]?.debljina}
+                onChange={setSelectedStubIndex}
+                options={dostupniStubovi.map((stub, index) => ({
+                  value: index,
+                  label: stub.tip,
+                  sub: stub.debljina,
+                  suggested: index === suggestedStubIndex,
+                }))}
+              />
+              {selectedStub?.dodatnaTezina > 0 && (
+                <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={ukljuciOtpad}
+                    onChange={(e) => setUkljuciOtpad(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-gray-900"
+                  />
+                  <span>
+                    Uračunaj otpad: {String(otpadMetara).replace('.', ',')} m po stubu ({selectedStub.dodatnaTezina} kg) po nabavnoj ceni {cenaMaterijalaPoKg.toFixed(2)} €/kg
+                  </span>
+                </label>
+              )}
+            </Field>
+
+            <Field label="Broj bindera" hint={`Razmak između stubova ${razmakIzmedjuStubova.toFixed(2)} m`}>
+              <OptionButtons ariaLabel="Broj bindera" value={finalBrojBindera} onChange={setBrojBindera} options={brojBinderaOpcije} />
+            </Field>
+
+            <Field
+              label="Nosivost bindera"
+              hint={
+                binderData && (
+                  <>
+                    {binderData.masa} kg po binderu · {dostupniBinderi.map((p) => `${profilOpis(p)} (${p.duzina} m)`).join(' + ')} · {calculations.brojRoznjacaPoBinderu} rožnjača po binderu
+                  </>
+                )
+              }
+            >
+              <OptionButtons
+                ariaLabel="Nosivost bindera"
+                value={Math.min(binderNivo, binderVarijante.length - 1)}
+                onChange={setBinderNivo}
+                options={binderVarijante.map((v, index) => ({ value: index, label: v.nosivost }))}
+              />
+            </Field>
+
+            <Field
+              label="Rožnjače"
+              hint={
+                roznjacaData ? (
+                  <>
+                    {tipRoznjace} × 2.8mm · {roznjacaData.masa} kg/m · {roznjacaData.cenaPoMetru} €/m · predlog za razmak {razmakIzmedjuStubova.toFixed(2)} m: {suggestedTipRoznjace}
+                  </>
+                ) : (
+                  <span className="text-red-600">Tip {tipRoznjace} nema cenu u cenovniku, pa se rožnjače računaju 0 €. Izaberite tip ručno.</span>
+                )
+              }
+            >
+              <OptionButtons
+                ariaLabel="Tip rožnjače"
+                value={tipRoznjace}
+                onChange={setTipRoznjace}
+                options={Object.keys(ROZNJACE).map((tip) => ({ value: tip, label: tip, suggested: tip === suggestedTipRoznjace }))}
+              />
+            </Field>
+
+            <Field
+              label="Rešetke umesto stubova"
+              hint={
+                resetkeOpcije.length === 0 ? (
+                  'Potrebna su bar 3 bindera.'
+                ) : calculations.brojResetki > 0 ? null : (
+                  'Rešetkasti nosač zamenjuje stubove na dužoj strani; stubovi ostaju samo na njegovim krajevima.'
+                )
+              }
+            >
+              <OptionButtons
+                ariaLabel="Rešetke umesto stubova"
+                value={resetkeOpcije.length === 0 ? 0 : resetkeStrane}
+                onChange={setResetkeStrane}
+                options={[
+                  { value: 0, label: 'Bez' },
+                  { value: 1, label: 'Jedna strana', disabled: resetkeOpcije.length === 0 },
+                  { value: 2, label: 'Obe strane', disabled: resetkeOpcije.length === 0 },
+                ]}
+              />
+              {calculations.brojResetki > 0 && (
+                <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                  <div>
+                    <p className="mb-1.5 text-xs font-medium text-gray-600">Broj rešetki po strani</p>
+                    <OptionButtons
+                      ariaLabel="Broj rešetki po strani"
+                      value={calculations.resetkeDuzine.length}
+                      onChange={setBrojResetkiPoStrani}
+                      options={resetkeOpcije.map((o) => {
+                        const duzine = [...new Set(o.duzine.map((d) => formatM(Math.round(d * 100) / 100)))]
+                        return {
+                          value: o.broj,
+                          label: sBrojem(o.broj, ['rešetka', 'rešetke', 'rešetki']),
+                          sub: duzine.length === 1 ? `po ${duzine[0]} m` : `${o.duzine.map((d) => formatM(Math.round(d * 100) / 100)).join(' + ')} m`,
+                        }
+                      })}
+                    />
+                    <p className="mt-1.5 text-xs text-gray-500">
+                      Stubovi na {calculations.straneSaResetkama === 1 ? 'toj strani' : 'tim stranama'} stoje samo na osama{' '}
+                      {calculations.resetkeOseStubova.map((i) => i + 1).join(', ')} (ukupno osa: {finalBrojBindera})
+                    </p>
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-xs font-medium text-gray-600">Visina rešetke</p>
+                    <Stepper
+                      ariaLabel="Visina rešetke u cm"
+                      value={resetkaVisina}
+                      onChange={setResetkaVisina}
+                      min={RESETKA_VISINA.min}
+                      max={RESETKA_VISINA.max}
+                      step={RESETKA_VISINA.korak}
+                      unit="cm"
+                    />
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-xs font-medium text-gray-600">Nosivost rešetke</p>
+                    <OptionButtons
+                      ariaLabel="Nosivost rešetke"
+                      value={resetkaNivo}
+                      onChange={setResetkaNivo}
+                      options={RESETKE.map((v, index) => ({ value: index, label: v.nosivost }))}
+                    />
+                    <p className="mt-1.5 text-xs text-gray-500">
+                      {resetkaData.profili.map((p) => `${p.uloga} ${profilOpis(p)}`).join(' · ')} · {resetkeMaseOpis()} ({resetkaKgPoM.toFixed(1)} kg/m, procena)
+                    </p>
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-xs font-medium text-gray-600">Stubovi uz rešetke</p>
+                    <OptionButtons
+                      ariaLabel="Profil stubova uz rešetke"
+                      value={stubUzResetkeIdx}
+                      onChange={setStubUzResetkeIndex}
+                      options={dostupniStubovi.map((stub, index) => ({
+                        value: index,
+                        label: stub.tip,
+                        sub: stub.debljina,
+                        suggested: index === suggestedStubUzResetkeIndex,
+                      }))}
+                    />
+                    <p className="mt-1.5 text-xs text-gray-500">
+                      {calculations.brojStubovaUzResetke} kom · {calculations.tezinaStubaUzResetke} kg po stubu · nose binder i krajeve rešetki, pa je predlog jedan profil jači od ostalih stubova
+                    </p>
+                  </div>
+                </div>
+              )}
+            </Field>
+          </Card>
+
+          {/* Rezime sa cenom */}
+          <aside ref={summaryRef} className="lg:sticky lg:top-20">
+            <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Cena konstrukcije</p>
+              <p className="mt-1 text-3xl font-bold tabular-nums text-gray-900">{formatPrice(calculations.ukupnaCena)} €</p>
+              <p className="mt-1 text-sm text-gray-600">
+                {length} × {width} × {height} m · {padKrovaTekst} · {calculations.povrsinaHale} m²
+              </p>
+              {!dimenzijeConfirmed && (
+                <p className="mt-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+                  Dimenzije još nisu unete: prikazana je cena za podrazumevanu halu.
                 </p>
               )}
-            </label>
-          </div>
-          {selectedStub && (
-            <div className="mt-2 space-y-2">
-              {isAdmin && (
-                <div className="p-2 bg-gray-100 rounded-md">
-                  <p className="text-sm">
-                    <strong>Izabrano:</strong> {selectedStub.tip} x {selectedStub.debljina} (dužina: {stubDuzina}m) - {selectedStub.tezina}kg
-                    {selectedStub.dodatnaTezina && ` + ${selectedStub.dodatnaTezina}kg = ${selectedStub.tezina + selectedStub.dodatnaTezina}kg`}
-                    {' | '}Cena ploče: {selectedStub.ploca}€
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
 
-        {/* Binderi */}
-        <section className="p-4 rounded-lg shadow-md" style={{ backgroundColor: '#F0F0F0' }}>
-          <h2 className="text-lg font-semibold mb-2">Binderi/krovni nosač</h2>
-          {isAdmin && (
-            <div className="mb-2">
-              <p className="text-sm text-gray-600">
-                Širina hale: <strong>{width}m</strong> → Kategorija: <strong>{widthCategory}m</strong>
-              </p>
-            </div>
-          )}
-          <div className="mb-2">
-            <label className="flex flex-col text-sm">
-              Broj bindera
-              <select
-                className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900 w-full"
-                value={finalBrojBindera}
-                onChange={e => {
-                  const value = parseInt(e.target.value) || 2
-                  setBrojBindera(value)
-                }}
-              >
-                {(() => {
-                  const minBroj = Math.max(2, suggestedBrojBindera - 2)
-                  const maxBroj = suggestedBrojBindera + 2
-                  const options = []
-                  for (let i = minBroj; i <= maxBroj; i++) {
-                    options.push(
-                      <option key={i} value={i}>
-                        {i} {i === suggestedBrojBindera ? '(predloženo)' : ''}
-                      </option>
-                    )
-                  }
-                  return options
-                })()}
-              </select>
-              <p className="text-xs text-gray-500 mt-1">
-                Predloženo: {suggestedBrojBindera} (izračunato na osnovu dužine: {length}m)
-              </p>
-            </label>
-          </div>
-          <div className="mb-2">
-            <label className="flex flex-col text-sm">
-              <span>Nosivost</span>
-              <div className="flex gap-2 mt-1">
-                <button
-                  type="button"
-                  onClick={() => setBinderType('standardni')}
-                  className={`flex-1 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                    binderType === 'standardni'
-                      ? 'bg-gray-900 text-white'
-                      : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                  }`}
-                >
-                  Standardna nosivost
-                </button>
-                {hasBinderTypeOptions(widthCategory) && (
-                  <button
-                    type="button"
-                    onClick={() => setBinderType('jaci')}
-                    className={`flex-1 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                      binderType === 'jaci'
-                        ? 'bg-gray-900 text-white'
-                        : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                    }`}
-                  >
-                    Veća nosivost
-                  </button>
+              <div className="mt-4 divide-y divide-gray-100 border-y border-gray-100">
+                <CostRow
+                  label="Stubovi"
+                  detail={`${
+                    stubUzResetkeDrugaciji
+                      ? `${calculations.brojStubovaObicnih} × ${selectedStub?.tip} ${selectedStub?.debljina} + ${calculations.brojStubovaUzResetke} × ${stubUzResetke.tip} ${stubUzResetke.debljina}`
+                      : `${calculations.brojStubova} × ${selectedStub?.tip} ${selectedStub?.debljina}`
+                  } · ${formatKg(calculations.ukupnaTezinaStubova)} kg`}
+                  value={calculations.ukupnaCenaStubovaBezAnkera}
+                />
+                <CostRow
+                  label="Binderi"
+                  detail={`${calculations.brojBindera} × ${calculations.tezinaBindera} kg · ${binderData?.nosivost?.toLowerCase()} nosivost`}
+                  value={calculations.ukupnaCenaBindera}
+                />
+                <CostRow
+                  label="Rožnjače"
+                  detail={`${calculations.ukupanBrojRoznjaca} m · ${tipRoznjace} · ${formatKg(calculations.ukupnaTezinaRoznjaca)} kg`}
+                  value={calculations.ukupnaCenaRoznjaca}
+                />
+                {calculations.brojResetki > 0 && (
+                  <CostRow
+                    label="Rešetkasti nosači"
+                    detail={`${opisResetki(calculations.resetkeDuzine, calculations.straneSaResetkama)} · visina ${resetkaVisina} cm · ${formatKg(calculations.ukupnaTezinaResetki)} kg`}
+                    value={calculations.ukupnaCenaResetki}
+                  />
+                )}
+                {calculations.ukupnaCenaAnkera > 0 && (
+                  <CostRow
+                    label={includeAnkerSraf ? 'Anker šrafovi' : 'Anker ploče'}
+                    detail={`${calculations.brojStubova} × ${includeAnkerSraf ? formatAnkerSrafOpis(ankerSrafData) : 'anker ploča'}`}
+                    value={calculations.ukupnaCenaAnkera}
+                  />
                 )}
               </div>
-            </label>
-          </div>
-          {binderData && (
-            <div className="p-2 bg-gray-100 rounded-md">
-              <p className="text-sm text-gray-700 mb-1">
-                Masa bindera: <strong>{binderData.masa}kg</strong>
-              </p>
-              <p className="text-sm text-gray-700 mb-2">
-                Broj rožnjača po binderu: <strong>{binderData.roznjace?.[padKrova.toString()] || 0}</strong> kom ({padKrova === 1 ? '1 voda' : '2 vode'})
-              </p>
-              {dostupniBinderi.length > 0 && (
-                <div className="mt-2">
-                  <p className="font-semibold text-sm mb-1 text-gray-900">Profili bindera:</p>
-                  <ul className="space-y-1">
-                    {dostupniBinderi.map((binder, index) => (
-                      <li key={index} className="text-sm text-gray-700">
-                        • {binder.tip} x {binder.debljina} - {binder.duzina}m
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
 
-        {/* Roznjace */}
-        <section className="p-4 rounded-lg shadow-md" style={{ backgroundColor: 'rgba(185, 28, 28, 0.1)' }}>
-          <h2 className="text-lg font-semibold mb-2">Rožnjače/krovna letva</h2>
-          {isAdmin && (
-            <div className="mb-2">
-              <p className="text-sm text-gray-600">
-                Broj rožnjača po binderu: <strong>{binderData?.roznjace?.[padKrova.toString()] || 0}</strong> kom ({padKrova === 1 ? '1 voda' : '2 vode'})
-                {' × '}Dužina hale: <strong>{length}m</strong> = <strong>{(binderData?.roznjace?.[padKrova.toString()] || 0) * length}</strong> kom ukupno
-              </p>
-            </div>
-          )}
-          <div className="grid grid-cols-1 gap-3">
-            <label className="flex flex-col text-sm">
-              Tip rožnjače
-              <select
-                className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900 w-full"
-                value={tipRoznjace}
-                onChange={e => setTipRoznjace(e.target.value)}
-              >
-                {Object.keys(ROZNJACE).map(tip => (
-                  <option key={tip} value={tip}>
-                    {tip} x 2.8mm {tip === suggestedTipRoznjace ? '(predloženo)' : ''}
-                  </option>
-                ))}
-              </select>
-              <p className="text-xs text-gray-500 mt-1">
-                Predloženo: {suggestedTipRoznjace} x 2.8mm (razmak između stubova: {razmakIzmedjuStubova.toFixed(2)}m)
-              </p>
-            </label>
-          </div>
-          {tipRoznjace && ROZNJACE[tipRoznjace] && isAdmin && (
-            <div className="mt-2 p-2 bg-gray-100 rounded-md">
-              <p className="text-sm">
-                <strong>Izabrano:</strong> {tipRoznjace} x 2.8mm
-                {' | '}Masa: {ROZNJACE[tipRoznjace]['2.8'].masa}kg po komadu
-                {' | '}Cena: {ROZNJACE[tipRoznjace]['2.8'].cenaPoMetru}€ po metru
-              </p>
-            </div>
-          )}
-        </section>
-      </div>
+              <div className="mt-3 space-y-0.5 text-xs text-gray-500">
+                <p>
+                  Zbir {formatPrice(calculations.ukupnaCenaPreZaokruzivanja)} € → zaokruženo na višu pedeseticu
+                </p>
+                <p>
+                  {formatPrice(calculations.cenaPoMetru)} €/m² · {formatKg(calculations.ukupnaTezina)} kg · {pricePerKg.toFixed(2)} €/kg
+                </p>
+              </div>
 
-      {/* Opcije ankerisanja */}
-      {selectedStub && (ANKER_PLOCA_CENA[selectedStub.tip] || ANKER_SRAFO_CENA.find(item => item.tip === selectedStub.tip)) && (() => {
-        const ankerSrafDataForDisplay = ANKER_SRAFO_CENA.find(item => item.tip === selectedStub.tip) || null
-        return (
-        <section className="mb-4 p-4 rounded-lg shadow-md" style={{ backgroundColor: '#F0F0F0' }}>
-          <h2 className="text-lg font-semibold mb-2">Opcije ankerisanja</h2>
-          <div className="space-y-2">
-            <div className="p-2 bg-gray-100 rounded-md">
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeAnkerPloca}
-                  onChange={e => {
-                    setIncludeAnkerPloca(e.target.checked)
-                    if (e.target.checked) {
-                      setIncludeAnkerSraf(false) // Isključi anker šrafove ako se anker ploča izabere
-                    }
-                  }}
-                  className="w-4 h-4 text-red-700 border-gray-300 rounded focus:ring-red-500 mt-1"
-                />
-                <div className="flex-1">
-                  <span className="text-sm font-medium">
-                    Anker ploča za betoniranje: <strong>{ANKER_PLOCA_CENA[selectedStub.tip]}€ po stubu</strong>
-                  </span>
-                  <p className="text-xs text-gray-600 mt-1 ml-6">
-                    Opis: Navoj M18 8,8 kvalitet, 30cm dužina
-                  </p>
-                  {includeAnkerPloca && (
-                    <p className="text-xs text-red-700 mt-1 ml-6">
-                      (Ukupno: {ANKER_PLOCA_CENA[selectedStub.tip] * calculations.brojStubova}€)
-                    </p>
-                  )}
-                </div>
-              </label>
-            </div>
-            <div className="p-2 bg-gray-100 rounded-md">
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeAnkerSraf}
-                  onChange={e => {
-                    setIncludeAnkerSraf(e.target.checked)
-                    if (e.target.checked) {
-                      setIncludeAnkerPloca(false) // Isključi anker ploču ako se anker šrafovi izaberu
-                    }
-                  }}
-                  className="w-4 h-4 text-red-700 border-gray-300 rounded focus:ring-red-500 mt-1"
-                />
-                <div className="flex-1">
-                  <span className="text-sm font-medium">
-                    Anker šrafovi: <strong>{ankerSrafDataForDisplay ? ankerSrafDataForDisplay.cena : 0}€ po stubu</strong>
-                  </span>
-                  {ankerSrafDataForDisplay && (
-                    <p className="text-xs text-gray-600 mt-1 ml-6">
-                      Opis: {formatAnkerSrafOpis(ankerSrafDataForDisplay)}
-                    </p>
-                  )}
-                  {includeAnkerSraf && ankerSrafDataForDisplay && (
-                    <p className="text-xs text-red-700 mt-1 ml-6">
-                      (Ukupno: {ankerSrafDataForDisplay.cena * calculations.brojStubova}€)
-                    </p>
-                  )}
-                </div>
-              </label>
-            </div>
-          </div>
-        </section>
-        )
-      })()}
+              {kopirajDugme('mt-4 w-full px-4 py-3 text-sm')}
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={exportToPDF}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
+                >
+                  <DownloadIcon />
+                  PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowKreirajModal(true)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-700 px-3 py-2 text-sm font-medium text-white hover:bg-red-800"
+                >
+                  <PlusIcon />
+                  Projekat
+                </button>
+              </div>
 
-      {/* Ponuda */}
-      {isAdmin && (
-      <section id="sekcija-ponuda" className="mb-4 p-4 rounded-lg shadow-md scroll-mt-4" style={{ backgroundColor: '#F0F0F0' }}>
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-2">
-          <h2 className="text-lg font-semibold">Ponuda</h2>
-          {isAdmin && <button
-            key="copy-ponuda"
-            type="button"
-            onClick={copyPonudaToClipboard}
-            className="px-4 py-2 bg-gray-900 text-white rounded-md hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 flex items-center gap-2 self-center sm:self-auto shrink-0"
+              <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 border-t border-gray-100 pt-3 text-sm">
+                <span className="text-gray-500">Idi na:</span>
+                <button type="button" onClick={() => scrollToSection('sekcija-ponuda')} className="font-medium text-red-700 hover:underline">Ponuda</button>
+                <button type="button" onClick={() => scrollToSection('sekcija-3d')} className="font-medium text-red-700 hover:underline">3D prikaz</button>
+                <button type="button" onClick={() => scrollToSection('sekcija-plan-stubova')} className="font-medium text-red-700 hover:underline">Plan stubova</button>
+                <button type="button" onClick={() => scrollToSection('sekcija-ankerisanje')} className="font-medium text-red-700 hover:underline">Ankerisanje</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <div className="mt-5 space-y-5">
+          {/* Ponuda */}
+          <Card
+            id="sekcija-ponuda"
+            title="Ponuda"
+            subtitle="Tekst koji se kopira za kupca"
+            actions={kopirajDugme('px-3 py-2 text-sm')}
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-            </svg>
-            {copiedNotification ? 'Kopirano!' : 'Kopiraj ponudu'}
-          </button>}
-        </div>
-        <div className="bg-gray-50 p-3 rounded-lg border border-gray-200">
-          <div className="space-y-2 text-sm leading-relaxed whitespace-pre-line">
-            <p>
-              <strong>Cena konstrukcije {length}m x {width}m x {height}m na {padKrova == 1 ? (<>jednu vodu</>) : (<>dve vode</>)} je: {formatPrice(calculations.ukupnaCena)}€</strong>.
-            </p>
-
-            <div className="mt-2">
-              <p className="font-semibold mb-1">Profili za konstrukciju:</p>
-              {selectedStub && (
-                <p><strong>Stubovi:</strong> {selectedStub.tip} x {selectedStub.debljina}</p>
-              )}
-              {binderData && dostupniBinderi.length > 0 && (
-                <p><strong>Binderi:</strong> {dostupniBinderi[0].tip} x {dostupniBinderi[0].debljina}</p>
-              )}
-              {tipRoznjace && ROZNJACE[tipRoznjace] && (
-                <p><strong>Rožnjače:</strong> {tipRoznjace} x 2.8mm</p>
-              )}
+            <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm leading-relaxed">
+              {ponudaParagrafi.map((paragraf, i) => (
+                <p key={i} className={i === 0 ? 'font-semibold text-gray-900' : ''}>
+                  {paragraf.split('\n').map((line, j) => (
+                    <Fragment key={j}>
+                      {j > 0 && <br />}
+                      {line.startsWith('https://') ? (
+                        <a href={line} target="_blank" rel="noopener noreferrer" className="break-all text-red-700 underline">
+                          {line}
+                        </a>
+                      ) : (
+                        line
+                      )}
+                    </Fragment>
+                  ))}
+                </p>
+              ))}
             </div>
+          </Card>
 
-            <p className="mt-2">
-              Ukupno ima <strong>{calculations.brojStubova} stubova</strong> i <strong>{calculations.brojBindera} bindera</strong>.
-            </p>
-
-            <p className="mt-2">
-              Stubovi i binderi se spajaju šrafovima, dok se rožnjače vare za L-profile koji su postavljeni na bindere.
-            </p>
-
-            {includeAnkerSraf && (
-              <p className="mt-2">
-                Uz konstrukciju dolaze šrafovi za bindere i anker šrafovi za beton ({formatAnkerSrafOpis(calculations.ankerSrafData)}). Takođe dolazi tehnički crtež sa dimenzijama i rasporedom montaže stubova.
-              </p>
-            )}
-
-            <p className="mt-2">
-              Kompletna konstrukcija je zaštićena i ofarbana u dve ruke osnovnom antikorozivnom farbom.
-            </p>
-
-            <p className="mt-2">
-              Prevoz i montaža nisu uključeni u cenu.
-              Montažu ne radimo, ali po potrebi možemo organizovati prevoz.
-            </p>
-
-            <p className="mt-2">
-              Naša proizvodnja je u Čačku
-            </p>
-            <p className="mt-1">
-              <a
-                href="https://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-red-700 underline break-all"
-              >
-                https://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7
-              </a>
-            </p>
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* Rezultati */}
-      <section className="mb-4 p-4 rounded-lg shadow-md" style={{ backgroundColor: 'rgba(185, 28, 28, 0.1)' }}>
-        <h2 className="text-lg font-semibold mb-2">Rezultati</h2>
-        {isAdmin && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-3">
-            <div className="p-2 bg-gray-50 rounded-md shadow-sm text-sm">
-              <h3 className="font-semibold mb-1">Stubovi</h3>
-              <ul className="space-y-1">
-                <li>Broj stubova: {calculations.brojStubova}</li>
-                <li>Razmak između stubova: {calculations.brojBindera > 1 ? formatPrice(length / (calculations.brojBindera - 1)) : formatPrice(0)} m</li>
-                <li>Težina po stubu: {calculations.tezinaStuba} kg</li>
-                <li>Ukupna težina: {calculations.ukupnaTezinaStubova.toFixed(2)} kg</li>
-                <li>Ukupna cena: {formatPrice(calculations.ukupnaCenaStubova)} €</li>
-              </ul>
-            </div>
-            <div className="p-2 bg-gray-50 rounded-md shadow-sm text-sm">
-              <h3 className="font-semibold mb-1">Binderi</h3>
-              <ul className="space-y-1">
-                <li>Broj bindera: {calculations.brojBindera}</li>
-                <li>Težina: {calculations.tezinaBindera} kg</li>
-                <li>Ukupna težina: {calculations.ukupnaTezinaBindera.toFixed(2)} kg</li>
-                <li>Cena: {formatPrice(calculations.ukupnaCenaBindera)} €</li>
-              </ul>
-            </div>
-            <div className="p-2 bg-gray-50 rounded-md shadow-sm text-sm">
-              <h3 className="font-semibold mb-1">Rožnjače</h3>
-              <ul className="space-y-1">
-                <li>Ukupno metara: {calculations.ukupanBrojRoznjaca} m</li>
-                <li>Težina po metru: {calculations.tezinaRoznjace} kg</li>
-                <li>Ukupna težina: {calculations.ukupnaTezinaRoznjaca.toFixed(2)} kg</li>
-                <li>Cena po metru: {calculations.cenaRoznjace} €</li>
-                <li>Cena: {formatPrice(calculations.ukupnaCenaRoznjaca)} €</li>
-              </ul>
-            </div>
-          </div>
-        )}
-        <div className="p-3 bg-gray-100 rounded-md shadow-sm text-sm">
-          <div className="mb-2">
-            <h3 className="text-sm font-bold text-gray-900 mb-1">Okvirna cena konstrukcije</h3>
-            <div className="text-lg font-bold text-gray-900">
-              {formatPrice(calculations.ukupnaCena)} €
-            </div>
-          </div>
-          
-          <div className="mb-2 border-t pt-2">
-            <p className="font-semibold text-gray-800 mb-1">Šta ulazi u cenu:</p>
-            <ul className="space-y-0.5 text-gray-700">
-              <li>• <strong>{calculations.brojStubova} stubova</strong> ({selectedStub?.tip} x {selectedStub?.debljina})</li>
-              <li>• <strong>{calculations.brojBindera} bindera</strong> {binderData && dostupniBinderi.length > 0 && `(${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina})`}</li>
-              <li>• <strong>{calculations.ukupanBrojRoznjaca} metara rožnjača</strong> {tipRoznjace && ROZNJACE[tipRoznjace] && `(${tipRoznjace} x 2.8mm)`}</li>
-              {includeAnkerPloca && calculations.ukupnaCenaAnkerPloca > 0 && (
-                <li>• <strong>{calculations.brojStubova} anker ploča</strong> (Navoj M18 8,8 kvalitet, 30cm dužina)</li>
-              )}
-              {includeAnkerSraf && calculations.ukupnaCenaAnkerSraf > 0 && calculations.ankerSrafData && (
-                <li>• <strong>{calculations.brojStubova} anker šrafova</strong> ({formatAnkerSrafOpis(calculations.ankerSrafData)})</li>
-              )}
-            </ul>
-          </div>
-
-          {isAdmin && (
-            <div className="mb-2 border-t pt-2 text-sm text-gray-600">
-              <p>Cena po metru kvadratnom: {formatPrice(calculations.cenaPoMetru)} €/m²</p>
-              <p>Ukupna težina: {formatPrice(calculations.ukupnaTezina)} kg</p>
-            </div>
-          )}
-
-          <div className="border-t pt-2">
-            <p className="text-sm text-gray-600 italic"><strong>Napomena:</strong></p>
-            <ul className="list-disc list-inside">
-              <li>Prikazana cena je okvirna i može varirati.</li>
-              <li>Za preciznu cenu i finalnu ponudu, molimo kontaktirajte nas.</li>
-              <li>Prevoz i montaza nisu ukljuceni u cenu.</li>
-              <li><strong>Montažu ne radimo</strong>, ali po potrebi možemo organizovati prevoz.</li>
-              <li>Rok isporuke je od 2 do 4 nedelje</li>
-            </ul>
-          </div>
-
-        </div>
-        <div className="mt-3 flex flex-wrap justify-center gap-2">
-          {isAdmin && (
-            <>
-              <button
-                onClick={exportToPDF}
-                className="px-4 py-2 bg-gray-900 text-white text-sm font-semibold rounded-md shadow-md hover:bg-gray-800 transition-colors duration-200 flex items-center gap-2"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-                Izvezi u PDF
-              </button>
-              <button
-                onClick={() => setShowKreirajModal(true)}
-                className="px-4 py-2 bg-red-700 text-white text-sm font-semibold rounded-md shadow-md hover:bg-red-800 transition-colors duration-200 flex items-center gap-2"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                </svg>
-                Kreiraj projekat
-              </button>
-            </>
-          )}
-        </div>
-      </section>
-
-      {/* 3D Vizualizacija */}
-      <section id="sekcija-3d" className="mb-4 p-4 rounded-lg shadow-md scroll-mt-4" style={{ backgroundColor: '#F0F0F0' }}>
-        <h2 className="text-lg font-semibold mb-2">3D Vizualizacija hale</h2>
-        <p className="text-sm text-gray-600 mb-2">
-          Interaktivna 3D vizualizacija vaše hale sa svim elementima: stubovima, binderima i rožnjačama.
-        </p>
-        <div className="relative">
-          <Shed3DVisualization
-            length={length}
-            width={width}
-            height={height}
-            padKrova={padKrova}
-            brojBindera={calculations.brojBindera}
-            brojStubova={calculations.brojStubova}
-            brojRoznjacaPoBinderu={binderData?.roznjace?.[padKrova.toString()] || 0}
-            ukupanBrojRoznjaca={calculations.ukupanBrojRoznjaca}
-            binderProfili={dostupniBinderi}
-            onCaptureReady={(fn) => { capture3DRef.current = fn }}
-          />
-        </div>
-      </section>
-
-      {/* Ptičiji prikaz stubova */}
-      <section id="sekcija-plan-stubova" className="mb-4 p-4 rounded-lg shadow-md scroll-mt-4" style={{ backgroundColor: '#F0F0F0' }}>
-        <h2 className="text-lg font-semibold mb-2">Pozicije stubova (ptičiji prikaz)</h2>
-        <p className="text-sm text-gray-600 mb-3">
-          Tehnički crtež rasporeda stubova po središnjim osama — ažurira se sa dimenzijama, brojem bindera i profilom stuba.
-        </p>
-        <StuboviPlanView
-          length={length}
-          width={width}
-          brojBindera={calculations.brojBindera}
-          stubTip={selectedStub?.tip || '100x100'}
-        />
-      </section>
-
-      {isAdmin && (
-        <section className="mb-4 p-4 rounded-lg shadow-md" style={{ backgroundColor: 'rgba(185, 28, 28, 0.3)' }}>
-          <h2 className="text-lg font-semibold mb-2">Dodatni troškovi: Kalkulacija</h2>
-        <div className="bg-gray-50 p-3 rounded-lg border border-gray-200">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <label className="flex flex-col text-sm">
-              Povrsina krova (m²):
-              <input
-                type="number"
-                step="1"
-                min="0"
-                max="5000"
-                className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900"
-                value={povrsinaKrova}
-                onChange={e => setPovrsinaKrova(parseInt(e.target.value))}
-              />
-            </label>
-            <label className="flex flex-col text-sm">
-              Cena lima po kg (€/kg):
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                max="1000"
-                className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900"
-                value={cenaLimaPoKg}
-                onChange={e => setCenaLimaPoKg(parseFloat(e.target.value))}
-              />
-            </label>
-            <label className="flex flex-col text-sm">
-              Cena panela po m² (€/m²):
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                max="100"
-                className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900"
-                value={cenaPanelPoM2}
-                onChange={e => setCenaPanelPoM2(parseFloat(e.target.value))}
-              />
-            </label>
-            <div className="p-2 col-span-full bg-gray-100 rounded-md shadow-sm font-bold text-sm text-gray-800">
-              Cena limenog krova: {formatPrice(calculations.cenaKrova)} €
-              <br />
-              Cena panela: {formatPrice(calculations.cenaPanel)} €
-            </div>
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* Ostali parametri */}
-      {isAdmin && (
-        <section className="mb-4 p-4 rounded-lg shadow-md" style={{ backgroundColor: '#F0F0F0' }}>
-          <h2 className="text-lg font-semibold mb-2">Ostali parametri</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          <label className="flex flex-col text-sm">
-            Cena materijala po kg (€/kg)
-            <input
-              type="number"
-              step="0.05"
-              className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900"
-              value={cenaMaterijalaPoKg}
-              onChange={e => setCenaMaterijalaPoKg(parseFloat(e.target.value) || 0)}
+          {/* 3D Vizualizacija */}
+          <Card id="sekcija-3d" title="3D prikaz hale" className="isolate">
+            <Shed3DVisualization
+              length={length}
+              width={width}
+              height={height}
+              padKrova={padKrova}
+              brojBindera={calculations.brojBindera}
+              brojStubova={calculations.brojStubova}
+              brojRoznjacaPoBinderu={calculations.brojRoznjacaPoBinderu}
+              ukupanBrojRoznjaca={calculations.ukupanBrojRoznjaca}
+              binderProfili={dostupniBinderi}
+              stubTip={selectedStub?.tip}
+              roznjacaTip={tipRoznjace}
+              resetkeStrane={calculations.straneSaResetkama}
+              resetkeOse={calculations.resetkeOseStubova}
+              resetkaProfili={resetkaData.profili}
+              resetkaVisinaCm={resetkaVisina}
+              stubTipResetke={stubUzResetke?.tip}
+              onCaptureReady={(fn) => { capture3DRef.current = fn }}
             />
-          </label>
-          <label className="flex flex-col text-sm">
-            Naziv projekta (za PDF)
-            <input
-              type="text"
-              className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900"
-              value={projectName}
-              onChange={e => setProjectName(e.target.value)}
-              placeholder="Unesite naziv projekta (opciono)"
+          </Card>
+
+          {/* Plan stubova */}
+          <Card
+            id="sekcija-plan-stubova"
+            title="Pozicije stubova (ptičiji prikaz)"
+            subtitle="Raspored stubova po središnjim osama: prati dimenzije, broj bindera i profil stuba."
+          >
+            <StuboviPlanView
+              length={length}
+              width={width}
+              brojBindera={calculations.brojBindera}
+              stubTip={selectedStub?.tip || '100x100'}
+              resetkeStrane={calculations.straneSaResetkama}
+              resetkeOse={calculations.resetkeOseStubova}
+              stubTipResetke={imaStubovaUzResetke ? stubUzResetke?.tip : null}
             />
-            <p className="text-xs text-gray-500 mt-1">
-              Naziv će biti uključen u ime PDF fajla
+          </Card>
+
+          {/* Ankerisanje */}
+          <Card id="sekcija-ankerisanje" title="Ankerisanje" subtitle="Po defaultu ankeri nisu uključeni u cenu.">
+            <OptionButtons ariaLabel="Ankerisanje" value={ankerisanje} onChange={setAnkerisanje} options={ankerOpcije} />
+            <p className="mt-2 text-xs text-gray-500">
+              {includeAnkerSraf && ankerSrafData
+                ? `${formatAnkerSrafOpis(ankerSrafData)} · ${calculations.brojStubova} kom · ukupno ${formatPrice(calculations.ukupnaCenaAnkerSraf)} €`
+                : includeAnkerPloca
+                  ? `${ANKER_PLOCA_OPIS} · ${calculations.brojStubova} kom · ukupno ${formatPrice(calculations.ukupnaCenaAnkerPloca)} €`
+                  : 'Ankeri nisu uključeni u cenu ni u tekst ponude.'}
             </p>
-          </label>
-          <label className="flex flex-col text-sm">
-            Cena po kg (€/kg)
-            <input
-              type="number"
-              step="0.05"
-              className="mt-1 p-1.5 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-gray-900"
-              value={pricePerKg}
-              onChange={e => setPricePerKg(parseFloat(e.target.value) || 0)}
-            />
-          </label>
-          <label className="flex flex-col text-sm">
-            Površina hale (m²)
-            <div className="mt-1 p-1.5 border rounded-md bg-gray-50 font-bold text-sm">
-              {calculations.povrsinaHale}m²
+          </Card>
+
+          {/* Ostali parametri */}
+          <Collapsible
+            id="sekcija-ostali-parametri"
+            title="Ostali parametri"
+            meta={
+              <>
+                {ceneIzmenjene && <span className="mr-2 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">izmenjeno</span>}
+                {pricePerKg.toFixed(2)} €/kg · nabavna {cenaMaterijalaPoKg.toFixed(2)} €/kg
+              </>
+            }
+          >
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="flex flex-col text-sm font-medium text-gray-700">
+                Cena po kg (€/kg)
+                <input
+                  type="number"
+                  step="0.05"
+                  className="mt-1 rounded-lg border border-gray-300 px-3 py-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  value={pricePerKg}
+                  onChange={(e) => setPricePerKg(parseFloat(e.target.value) || 0)}
+                />
+                <span className="mt-1 text-xs font-normal text-gray-500">Za stubove i bindere (podrazumevano {DEFAULT_CENA_PO_KG})</span>
+              </label>
+              <label className="flex flex-col text-sm font-medium text-gray-700">
+                Nabavna cena gvožđa (€/kg)
+                <input
+                  type="number"
+                  step="0.05"
+                  className="mt-1 rounded-lg border border-gray-300 px-3 py-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  value={cenaMaterijalaPoKg}
+                  onChange={(e) => setCenaMaterijalaPoKg(parseFloat(e.target.value) || 0)}
+                />
+                <span className="mt-1 text-xs font-normal text-gray-500">Za otpad stubova od 4,5 i 5 m</span>
+              </label>
+              <label className="flex flex-col text-sm font-medium text-gray-700">
+                Naziv projekta (za PDF)
+                <input
+                  type="text"
+                  className="mt-1 rounded-lg border border-gray-300 px-3 py-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  value={projectName}
+                  onChange={(e) => setProjectName(e.target.value)}
+                  placeholder="Opciono"
+                />
+                <span className="mt-1 text-xs font-normal text-gray-500">Ulazi u ime PDF fajla</span>
+              </label>
             </div>
-          </label>
+          </Collapsible>
         </div>
-      </section>
-      )}
+
+        {/* Traka sa cenom: vidi se kada rezime nije na ekranu */}
+        <div
+          className={`sticky bottom-0 z-30 -mx-4 mt-5 transition-all duration-200 sm:mx-0 ${
+            summaryVisible ? 'pointer-events-none translate-y-3 opacity-0' : 'opacity-100'
+          }`}
+          aria-hidden={summaryVisible}
+        >
+          <div className="flex items-center gap-3 border-t border-gray-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur sm:mb-4 sm:rounded-xl sm:border">
+            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="min-w-0 flex-1 text-left" title="Nazad na vrh">
+              <span className="block text-lg font-bold tabular-nums text-gray-900">{formatPrice(calculations.ukupnaCena)} €</span>
+              <span className="block truncate text-xs text-gray-500">
+                {length} × {width} × {height} m · {padKrovaTekst}
+              </span>
+            </button>
+            {kopirajDugme('shrink-0 px-4 py-2.5 text-sm')}
+          </div>
+        </div>
+        <div className="h-6" />
+      </div>
 
       {/* Modal Kreiraj projekat */}
       {showKreirajModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
-            <h2 className="text-xl font-semibold mb-4">Kreiraj projekat iz kalkulatora</h2>
-            <p className="text-sm text-gray-600 mb-4">
-              Svi podaci (dimenzije, stubovi, binderi, rožnjače, cene) će biti sačuvani u projekat. Uključena je i 3D vizualizacija.
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h2 className="mb-2 text-xl font-semibold">Kreiraj projekat</h2>
+            <p className="mb-4 text-sm text-gray-600">
+              Svi podaci (dimenzije, stubovi, binderi, rožnjače, cene) i 3D prikaz biće sačuvani u projekat.
             </p>
             <form onSubmit={kreirajProjekatIzKalkulatora} className="space-y-4">
-              <label className="flex flex-col">
+              <label className="flex flex-col text-sm font-medium text-gray-700">
                 Naziv projekta *
                 <input
                   type="text"
                   value={kreirajNaziv}
                   onChange={(e) => setKreirajNaziv(e.target.value)}
                   placeholder="npr. Hala za Jovanovića"
-                  className="mt-1 p-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  className="mt-1 rounded-lg border border-gray-300 p-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
                   required
+                  autoFocus
                 />
               </label>
-              <label className="flex flex-col">
-                Datum početka
-                <input
-                  type="date"
-                  value={kreirajDatumPocetka}
-                  onChange={(e) => setKreirajDatumPocetka(e.target.value)}
-                  className="mt-1 p-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-gray-900"
-                />
-              </label>
-              <label className="flex flex-col">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex flex-col text-sm font-medium text-gray-700">
+                  Datum početka
+                  <input
+                    type="date"
+                    value={kreirajDatumPocetka}
+                    onChange={(e) => setKreirajDatumPocetka(e.target.value)}
+                    className="mt-1 rounded-lg border border-gray-300 p-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  />
+                </label>
+                <label className="flex flex-col text-sm font-medium text-gray-700">
+                  Rok završetka
+                  <input
+                    type="date"
+                    value={kreirajRok}
+                    onChange={(e) => setKreirajRok(e.target.value)}
+                    className="mt-1 rounded-lg border border-gray-300 p-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  />
+                </label>
+              </div>
+              <label className="flex flex-col text-sm font-medium text-gray-700">
                 Mobilni telefon
                 <input
                   type="tel"
                   value={kreirajMobil}
                   onChange={(e) => setKreirajMobil(e.target.value)}
                   placeholder="npr. 063 123 4567"
-                  className="mt-1 p-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  className="mt-1 rounded-lg border border-gray-300 p-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
                 />
               </label>
-              <label className="flex flex-col">
+              <label className="flex flex-col text-sm font-medium text-gray-700">
                 Napomena
                 <input
                   type="text"
                   value={kreirajNapomena}
                   onChange={(e) => setKreirajNapomena(e.target.value)}
                   placeholder="Opciono"
-                  className="mt-1 p-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-gray-900"
-                />
-              </label>
-              <label className="flex flex-col">
-                Rok do kada treba da se završi
-                <input
-                  type="date"
-                  value={kreirajRok}
-                  onChange={(e) => setKreirajRok(e.target.value)}
-                  className="mt-1 p-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  className="mt-1 rounded-lg border border-gray-300 p-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
                 />
               </label>
               <div className="flex gap-2 pt-2">
-                <button
-                  type="submit"
-                  className="flex-1 px-4 py-2 bg-red-700 text-white rounded-md font-medium hover:bg-red-800"
-                >
+                <button type="submit" className="flex-1 rounded-lg bg-red-700 px-4 py-2 font-medium text-white hover:bg-red-800">
                   Kreiraj
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                  setShowKreirajModal(false)
-                  setKreirajNaziv('')
-                  setKreirajRok('')
-                  const d = new Date()
-                  setKreirajDatumPocetka(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
-                  setKreirajMobil('')
-                  setKreirajNapomena('')
-                }}
-                  className="px-4 py-2 bg-gray-200 text-gray-800 rounded-md font-medium hover:bg-gray-300"
-                >
+                <button type="button" onClick={resetKreirajForm} className="rounded-lg bg-gray-200 px-4 py-2 font-medium text-gray-800 hover:bg-gray-300">
                   Otkaži
                 </button>
               </div>
@@ -1368,5 +1144,14 @@ export default function Kalkulator() {
   )
 }
 
-
-
+function CostRow({ label, detail, value }) {
+  return (
+    <div className="flex items-start justify-between gap-3 py-2">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-gray-800">{label}</p>
+        <p className="break-words text-xs text-gray-500">{detail}</p>
+      </div>
+      <p className="whitespace-nowrap text-sm font-semibold tabular-nums text-gray-900">{formatPrice(value)} €</p>
+    </div>
+  )
+}

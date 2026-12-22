@@ -1,240 +1,387 @@
-// --- Podaci stubova - organizovano po dužini ---
+/*
+ * KAKO SE RAČUNAJU CENE
+ * (rekonstruisano iz postojećih podataka, decembar 2026)
+ *
+ * Masa kutijastog profila po metru:
+ *   kg/m ≈ (2·t·(a + b) − 4·t²) × 0,00785      a, b = stranice u mm, t = zid u mm
+ *   primer: 100x100x3.8 → (2·3,8·200 − 4·3,8²) × 0,00785 = 11,48 kg/m
+ *
+ * STUBOVI
+ *   tezina   = kg/m × dužina stuba, zaokruženo naviše (upisane vrednosti su 0–5 % iznad teorije)
+ *              stub od 2,5 m se računa kao stub od 3 m (pola šipke od 6 m)
+ *   dodatnaTezina = otpad od šipke od 6 m: stub 4,5 m → 1,5 m otpada, stub 5 m → 1 m otpada;
+ *              računa se samo kad je čekirano "Uračunaj otpad", po nabavnoj ceni gvožđa (0,85 €/kg)
+ *   ploca    = cena ploče u €, zavisi samo od veličine: 100x100 = 10, 120x120 = 15, 150x150 = 24
+ *   cena stuba = tezina × cena po kg + dodatnaTezina × cena materijala po kg + ploca
+ *   predlozeno: true → opcija koja se automatski bira za tu visinu
+ *
+ * BINDERI (svaka širina ima listu varijanti, od najslabije ka najjačoj)
+ *   profili[].duzina = ukupno metara tog profila u jednom binderu
+ *   masa  ≈ Σ (metara × kg/m) ± 10 % (spojne ploče, L-profili...)
+ *   cena bindera = masa × cena po kg
+ *   jača varijanta: masa = masa slabije × (Σ jače / Σ slabije), zaokruženo naviše na 5 kg
+ *
+ * ROŽNJAČE
+ *   masa = teorijska kg/m;  cenaPoMetru ≈ masa × 1,67 €/kg  (60x40 je na 1,5 €/kg, 100x60 na 1,76 €/kg)
+ *   Cena po metru je fiksna: NE prati polje "Cena po kg" u kalkulatoru.
+ *
+ * REŠETKASTI NOSAČI (umesto stubova na dužoj strani; stubovi ostaju samo na krajevima rešetki)
+ *   masa jedne rešetke = (2 × dužina × kg/m pojasa + dužina ispune × kg/m ispune) × 1,05, naviše na kg
+ *   ispuna = cik-cak dijagonale pod ~45° + dve krajnje vertikale; razmak osa pojaseva = visina − visina pojasa
+ *   (veća visina → duže, ali ređe dijagonale, pa masa raste samo malo; računica u lib/kalkulacija.js)
+ *   cena = masa × cena po kg. Ovo je PROCENA: uporedite sa stvarnom masom neke urađene rešetke.
+ *
+ * Unosi označeni sa "// novo" dodati su u decembru 2026. po ovim formulama: proverite ih.
+ * Nova veličina stuba (npr. 160x160) traži i cenu ploče i cene ankera (ANKER_PLOCA_CENA, ANKER_SRAFO_CENA).
+ */
+
+// --- Podaci stubova - organizovano po dužini, od najlakšeg ka najtežem ---
 export const STUBOVI_PO_DUZINI = {
   '2.5': [
     { tip: '100x100', debljina: '2.8mm', tezina: 27, ploca: 10 },
-    { tip: '100x100', debljina: '3.8mm', tezina: 36, ploca: 10 }
+    { tip: '100x100', debljina: '3.8mm', tezina: 36, ploca: 10, predlozeno: true },
+    { tip: '120x120', debljina: '3.8mm', tezina: 45, ploca: 15 }, // novo
+    { tip: '120x120', debljina: '4.8mm', tezina: 52, ploca: 15 }, // novo
   ],
   '3': [
     { tip: '100x100', debljina: '2.8mm', tezina: 27, ploca: 10 },
-    { tip: '100x100', debljina: '3.8mm', tezina: 36, ploca: 10 },
-    { tip: '120x120', debljina: '3.8mm', tezina: 45, ploca: 15 }
+    { tip: '100x100', debljina: '3.8mm', tezina: 36, ploca: 10, predlozeno: true },
+    { tip: '120x120', debljina: '3.8mm', tezina: 45, ploca: 15 },
+    { tip: '120x120', debljina: '4.8mm', tezina: 52, ploca: 15 }, // novo
   ],
   '4': [
     { tip: '100x100', debljina: '2.8mm', tezina: 36, ploca: 10 },
-    { tip: '100x100', debljina: '3.8mm', tezina: 48, ploca: 10 },
+    { tip: '100x100', debljina: '3.8mm', tezina: 48, ploca: 10, predlozeno: true },
     { tip: '120x120', debljina: '3.8mm', tezina: 58, ploca: 15 },
     { tip: '120x120', debljina: '4.8mm', tezina: 70, ploca: 15 },
-    { tip: '120x120', debljina: '5.6mm', tezina: 82, ploca: 15 }
+    { tip: '120x120', debljina: '5.6mm', tezina: 82, ploca: 15 },
+    { tip: '150x150', debljina: '4.8mm', tezina: 89, ploca: 24 }, // novo
   ],
-  '4.5': [
-    { tip: '100x100', debljina: '3.8mm', tezina: 55, ploca: 10 },
-    { tip: '120x120', debljina: '3.8mm', tezina: 65, ploca: 15 },
-    { tip: '120x120', debljina: '4.8mm', tezina: 78, ploca: 15 },
-    { tip: '150x150', debljina: '4.8mm', tezina: 100, ploca: 24 },
-    { tip: '120x120', debljina: '5.6mm', tezina: 92, ploca: 15 }
+  '4.5': [ // otpad 1,5 m = tezina / 3
+    { tip: '100x100', debljina: '3.8mm', tezina: 55, dodatnaTezina: 18, ploca: 10 },
+    { tip: '120x120', debljina: '3.8mm', tezina: 65, dodatnaTezina: 22, ploca: 15, predlozeno: true },
+    { tip: '120x120', debljina: '4.8mm', tezina: 78, dodatnaTezina: 26, ploca: 15 },
+    { tip: '120x120', debljina: '5.6mm', tezina: 92, dodatnaTezina: 31, ploca: 15 },
+    { tip: '150x150', debljina: '4.8mm', tezina: 100, dodatnaTezina: 33, ploca: 24 },
+    { tip: '150x150', debljina: '5.8mm', tezina: 120, dodatnaTezina: 40, ploca: 24 }, // novo
   ],
   '5': [
     { tip: '100x100', debljina: '3.8mm', tezina: 60, dodatnaTezina: 12, ploca: 10 },
-    { tip: '120x120', debljina: '3.8mm', tezina: 72, dodatnaTezina: 14, ploca: 15 },
+    { tip: '120x120', debljina: '3.8mm', tezina: 72, dodatnaTezina: 14, ploca: 15, predlozeno: true },
     { tip: '120x120', debljina: '4.8mm', tezina: 85, dodatnaTezina: 17, ploca: 15 },
+    { tip: '120x120', debljina: '5.6mm', tezina: 105, dodatnaTezina: 22, ploca: 15 },
     { tip: '150x150', debljina: '4.8mm', tezina: 110, dodatnaTezina: 22, ploca: 24 },
-    { tip: '120x120', debljina: '5.6mm', tezina: 105, dodatnaTezina: 22, ploca: 15 }
+    { tip: '150x150', debljina: '5.8mm', tezina: 134, dodatnaTezina: 27, ploca: 24 }, // novo
   ],
   '6': [
     { tip: '120x120', debljina: '5.6mm', tezina: 120, ploca: 15 },
-    { tip: '150x150', debljina: '4.8mm', tezina: 135, ploca: 24 },
-    { tip: '150x150', debljina: '5.8mm', tezina: 160, ploca: 24 }
-  ]
+    { tip: '150x150', debljina: '4.8mm', tezina: 135, ploca: 24, predlozeno: true },
+    { tip: '150x150', debljina: '5.8mm', tezina: 160, ploca: 24 },
+  ],
 }
 
-// --- Podaci bindera - organizovano po širini ---
+// --- Podaci bindera - po širini, varijante od najslabije ka najjačoj ---
 export const BINDERI_PO_SIRINI = {
-  '5': {
-    masa: 100,
-    profili: [
-      { tip: '80x60', debljina: '2.8mm', duzina: 12 },
-      { tip: '40x40', debljina: '2.8mm', duzina: 6 }
-    ],
-    roznjace: {
-      '1': 6,
-      '2': 8
-    }
-  },
-  '6': {
-    masa: 115,
-    profili: [
-      { tip: '80x60', debljina: '2.8mm', duzina: 12 },
-      { tip: '40x40', debljina: '2.8mm', duzina: 6 }
-    ],
-    roznjace: {
-      '1': 7,
-      '2': 8
-    }
-  },
-  '7': {
-    standardni: {
+  '5': [
+    {
+      nosivost: 'Standardna',
+      masa: 100,
+      profili: [
+        { tip: '80x60', debljina: '2.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+      ],
+      roznjace: { '1': 6, '2': 8 },
+    },
+    { // novo
+      nosivost: 'Veća',
+      masa: 130,
+      profili: [
+        { tip: '80x60', debljina: '3.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+      ],
+      roznjace: { '1': 6, '2': 8 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 145,
+      profili: [
+        { tip: '80x80', debljina: '3.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+      ],
+      roznjace: { '1': 6, '2': 8 },
+    },
+  ],
+  '6': [
+    {
+      nosivost: 'Standardna',
+      masa: 115,
+      profili: [
+        { tip: '80x60', debljina: '2.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+      ],
+      roznjace: { '1': 7, '2': 8 },
+    },
+    { // novo
+      nosivost: 'Veća',
+      masa: 150,
+      profili: [
+        { tip: '80x60', debljina: '3.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+      ],
+      roznjace: { '1': 7, '2': 8 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 165,
+      profili: [
+        { tip: '80x80', debljina: '3.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+      ],
+      roznjace: { '1': 7, '2': 8 },
+    },
+  ],
+  '7': [
+    {
+      nosivost: 'Standardna',
       masa: 135,
       profili: [
         { tip: '80x60', debljina: '2.8mm', duzina: 15 },
         { tip: '40x40', debljina: '2.8mm', duzina: 10 },
       ],
-      roznjace: {
-        '1': 8,
-        '2': 8
-      }
+      roznjace: { '1': 8, '2': 8 },
     },
-    jaci: {
+    {
+      nosivost: 'Veća',
       masa: 160,
       profili: [
         { tip: '80x60', debljina: '3.8mm', duzina: 15 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 10 }
+        { tip: '40x40', debljina: '2.8mm', duzina: 10 },
       ],
-      roznjace: {
-        '1': 8,
-        '2': 8
-      }
-    }
-  },
-  '8': {
-    standardni: {
+      roznjace: { '1': 8, '2': 8 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 195,
+      profili: [
+        { tip: '80x80', debljina: '3.8mm', duzina: 15 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 10 },
+      ],
+      roznjace: { '1': 8, '2': 8 },
+    },
+  ],
+  '8': [
+    {
+      nosivost: 'Standardna',
       masa: 160,
       profili: [
         { tip: '80x60', debljina: '2.8mm', duzina: 18 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 14 }
+        { tip: '40x40', debljina: '2.8mm', duzina: 14 },
       ],
-      roznjace: {
-        '1': 9,
-        '2': 10
-      }
+      roznjace: { '1': 9, '2': 10 },
     },
-    jaci: {
+    {
+      nosivost: 'Veća',
       masa: 210,
       profili: [
         { tip: '80x60', debljina: '3.8mm', duzina: 18 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 14 }
+        { tip: '40x40', debljina: '2.8mm', duzina: 14 },
       ],
-      roznjace: {
-        '1': 9,
-        '2': 10
-      }
-    }
-  },
-  '9': {
-    standardni: {
+      roznjace: { '1': 9, '2': 10 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 255,
+      profili: [
+        { tip: '80x80', debljina: '3.8mm', duzina: 18 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 14 },
+      ],
+      roznjace: { '1': 9, '2': 10 },
+    },
+  ],
+  '9': [
+    {
+      nosivost: 'Standardna',
       masa: 230,
       profili: [
         { tip: '80x60', debljina: '3.8mm', duzina: 22 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 14 }
+        { tip: '40x40', debljina: '2.8mm', duzina: 14 },
       ],
-      roznjace: {
-        '1': 10,
-        '2': 10
-      }
+      roznjace: { '1': 10, '2': 10 },
     },
-    jaci: {
+    {
+      nosivost: 'Veća',
       masa: 265,
       profili: [
         { tip: '80x80', debljina: '3.8mm', duzina: 22 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 14 }
+        { tip: '40x40', debljina: '2.8mm', duzina: 14 },
       ],
-      roznjace: {
-        '1': 10,
-        '2': 10
-      }
-    }
-  },
-  '10': {
-    standardni: {
+      roznjace: { '1': 10, '2': 10 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 310,
+      profili: [
+        { tip: '100x80', debljina: '3.8mm', duzina: 22 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 14 },
+      ],
+      roznjace: { '1': 10, '2': 10 },
+    },
+  ],
+  '10': [
+    {
+      nosivost: 'Standardna',
       masa: 240,
       profili: [
         { tip: '80x60', debljina: '3.8mm', duzina: 24 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 16 }
+        { tip: '40x40', debljina: '2.8mm', duzina: 16 },
       ],
-      roznjace: {
-        '1': 11,
-        '2': 12
-      }
+      roznjace: { '1': 11, '2': 12 },
     },
-    jaci: {
+    {
+      nosivost: 'Veća',
       masa: 280,
       profili: [
         { tip: '80x80', debljina: '3.8mm', duzina: 24 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 16 }
+        { tip: '40x40', debljina: '2.8mm', duzina: 16 },
       ],
-      roznjace: {
-        '1': 11,
-        '2': 12
-      }
-    }
-  },
-  '12': {
-    standardni: {
+      roznjace: { '1': 11, '2': 12 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 330,
+      profili: [
+        { tip: '100x80', debljina: '3.8mm', duzina: 24 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 16 },
+      ],
+      roznjace: { '1': 11, '2': 12 },
+    },
+  ],
+  '12': [
+    {
+      nosivost: 'Standardna',
       masa: 285,
       profili: [
         { tip: '80x80', debljina: '3.8mm', duzina: 26 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 16 }
+        { tip: '40x40', debljina: '3.8mm', duzina: 16 },
       ],
-      roznjace: {
-        '1': 13,
-        '2': 14
-      }
+      roznjace: { '1': 13, '2': 14 },
     },
-    jaci: {
+    {
+      nosivost: 'Veća',
       masa: 320,
       profili: [
         { tip: '100x80', debljina: '3.8mm', duzina: 26 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 16 }
+        { tip: '40x40', debljina: '3.8mm', duzina: 16 },
       ],
-      roznjace: {
-        '1': 13,
-        '2': 14
-      }
-    }
-  },
-  '14': {
-    standardni: {
+      roznjace: { '1': 13, '2': 14 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 370,
+      profili: [
+        { tip: '120x80', debljina: '3.8mm', duzina: 26 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 16 },
+      ],
+      roznjace: { '1': 13, '2': 14 },
+    },
+  ],
+  '14': [
+    {
+      nosivost: 'Standardna',
       masa: 450,
       profili: [
         { tip: '120x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 20 }
+        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
       ],
-      roznjace: {
-        '1': 16,
-        '2': 16
-      }
+      roznjace: { '1': 16, '2': 16 },
     },
-  },
-  '16': {
-    standardni: {
+    { // novo
+      nosivost: 'Veća',
+      masa: 540,
+      profili: [
+        { tip: '120x80', debljina: '4.8mm', duzina: 30 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
+      ],
+      roznjace: { '1': 16, '2': 16 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 580,
+      profili: [
+        { tip: '140x80', debljina: '4.8mm', duzina: 30 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
+      ],
+      roznjace: { '1': 16, '2': 16 },
+    },
+  ],
+  '16': [
+    {
+      nosivost: 'Standardna',
       masa: 560,
       profili: [
         { tip: '120x80', debljina: '3.8mm', duzina: 36 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 28 }
+        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
       ],
-      roznjace: {
-        '1': 18,
-        '2': 18
-      }
-    }
-  }
+      roznjace: { '1': 18, '2': 18 },
+    },
+    { // novo
+      nosivost: 'Veća',
+      masa: 665,
+      profili: [
+        { tip: '120x80', debljina: '4.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
+      ],
+      roznjace: { '1': 18, '2': 18 },
+    },
+    { // novo
+      nosivost: 'Najveća',
+      masa: 720,
+      profili: [
+        { tip: '140x80', debljina: '4.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
+      ],
+      roznjace: { '1': 18, '2': 18 },
+    },
+  ],
 }
 
-// --- Podaci rožnjača ---
+// --- Rešetkasti nosači - varijante od najslabije ka najjačoj (masa po metru nosača) ---
+// Visina rešetke u cm (spoljna mera, od donje ivice donjeg do gornje ivice gornjeg pojasa)
+export const RESETKA_VISINA = { min: 30, max: 100, korak: 5, podrazumevana: 50 }
+
+export const RESETKE = [ // novo — masa se računa iz profila, dužine i visine
+  {
+    nosivost: 'Standardna',
+    profili: [
+      { tip: '80x60', debljina: '2.8mm', uloga: 'pojasevi' },
+      { tip: '40x40', debljina: '2.8mm', uloga: 'ispuna' },
+    ],
+  },
+  {
+    nosivost: 'Veća',
+    profili: [
+      { tip: '80x60', debljina: '3.8mm', uloga: 'pojasevi' },
+      { tip: '40x40', debljina: '2.8mm', uloga: 'ispuna' },
+    ],
+  },
+  {
+    nosivost: 'Najveća',
+    profili: [
+      { tip: '80x80', debljina: '3.8mm', uloga: 'pojasevi' },
+      { tip: '40x40', debljina: '3.8mm', uloga: 'ispuna' },
+    ],
+  },
+]
+
+// --- Podaci rožnjača (masa u kg po metru), od najlakše ka najtežoj ---
 export const ROZNJACE = {
-  '60x40': {
-    '2.8': {
-      masa: 4, // kg
-      cenaPoMetru: 6 // €/m
-    }
-  },
-  '80x40': {
-    '2.8': {
-      masa: 5.0, // kg
-      cenaPoMetru: 8.35 // €/m
-    }
-  },
-  '80x60': {
-    '2.8': {
-      masa: 6.0, // kg
-      cenaPoMetru: 10 // €/m
-    }
-  },
-  '100x60': {
-    '2.8': {
-      masa: 6.8, // kg
-      cenaPoMetru: 12 // €/m
-    }
-  }
+  '60x40': { '2.8': { masa: 4, cenaPoMetru: 6 } },
+  '80x40': { '2.8': { masa: 5.0, cenaPoMetru: 8.35 } },
+  '80x60': { '2.8': { masa: 6.0, cenaPoMetru: 10 } },
+  '100x50': { '2.8': { masa: 6.3, cenaPoMetru: 10.5 } }, // novo
+  '100x60': { '2.8': { masa: 6.8, cenaPoMetru: 12 } },
+  '120x60': { '2.8': { masa: 7.7, cenaPoMetru: 12.9 } }, // novo
+  '120x80': { '2.8': { masa: 8.5, cenaPoMetru: 14.2 } }, // novo
 }
 
 // --- Cene anker ploča po dimenzijama stubova ---
@@ -243,6 +390,8 @@ export const ANKER_PLOCA_CENA = {
   '120x120': 20, // €
   '150x150': 30  // €
 }
+
+export const ANKER_PLOCA_OPIS = 'Navoj M18 8,8 kvalitet, 30cm dužina'
 
 export const ANKER_SRAFO_CENA = [
   { tip: '100x100', debljina: '16mm', duzina: '300mm', cena: 10 },
@@ -254,4 +403,3 @@ export const formatAnkerSrafOpis = (ankerSrafData) => {
   if (!ankerSrafData) return 'M16 x 300mm'
   return `M${ankerSrafData.debljina.replace('mm', '')} x ${ankerSrafData.duzina}`
 }
-

@@ -3,87 +3,111 @@
 import { useRef, useState, useCallback, useEffect } from 'react'
 import html2canvas from 'html2canvas'
 import * as THREE from 'three'
-import { Canvas, useThree } from '@react-three/fiber'
-import { OrbitControls, Line, Html } from '@react-three/drei'
+import { Canvas, useThree, useFrame } from '@react-three/fiber'
+import { OrbitControls, Line, Html, Grid } from '@react-three/drei'
+import { getResetkaGeometrija } from '@/lib/kalkulacija'
 
-// Component for a single post (stub)
-function Post({ position, height, color = VIS_COLORS.post }) {
-  const postRef = useRef()
-
-  return (
-    <group ref={postRef} position={position}>
-      {/* Main post column */}
-      <mesh castShadow receiveShadow>
-        <boxGeometry args={[0.1, height, 0.1]} />
-        <meshStandardMaterial color={color} metalness={0.3} roughness={0.7} />
-      </mesh>
-      {/* Base plate (anker ploča) at bottom */}
-      <mesh position={[0, -height / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.2, 0.05, 0.2]} />
-        <meshStandardMaterial color={VIS_COLORS.anker} metalness={0.45} roughness={0.55} />
-      </mesh>
-      {/* Top plate (anker ploča) at top */}
-      <mesh position={[0, height / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.2, 0.05, 0.2]} />
-        <meshStandardMaterial color={VIS_COLORS.anker} metalness={0.45} roughness={0.55} />
-      </mesh>
-    </group>
-  )
+// Paleta: grafit i čelik, rožnjače u prigušenoj crvenoj (boja brenda)
+const VIS_COLORS = {
+  post: '#334155',        // grafit — stubovi
+  anker: '#1e293b',       // tamne ploče na stubovima
+  binderMain: '#3d5a80',  // čelično plava — glavni profili bindera
+  binderCross: '#8096ae', // svetliji čelik — vertikale i dijagonale
+  purlin: '#a33b2c',      // prigušena crvena — rožnjače
+  slab: '#d3d6da',        // beton
+  background: '#eef1f5',  // pozadina scene
+  dimension: '#475569',   // kotirne linije
+  kosnik: '#0d9488',      // predlog: košnici (tirkizna)
+  zatega: '#ea8a0c',      // predlog: zatege u krstu (ćilibar)
 }
 
-// Helper function to create a beam from point A to point B
-function BeamFromTo({ from, to, size, color }) {
-  const direction = new THREE.Vector3(
-    to[0] - from[0],
-    to[1] - from[1],
-    to[2] - from[2],
-  )
-  const length = direction.length()
-  if (length === 0) return null
+const BACKGROUND_GRADIENT = 'linear-gradient(180deg, #f8fafc 0%, #e4e8ee 100%)'
 
-  const midpoint = new THREE.Vector3(
-    (from[0] + to[0]) / 2,
-    (from[1] + to[1]) / 2,
-    (from[2] + to[2]) / 2,
-  )
-
-  const quaternion = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    direction.normalize(),
-  )
-
-  return (
-    <mesh
-      position={midpoint}
-      quaternion={quaternion}
-      castShadow
-      receiveShadow
-    >
-      <boxGeometry args={[size, length, size]} />
-      <meshStandardMaterial color={color} metalness={0.3} roughness={0.7} />
-    </mesh>
-  )
-}
+const STEEL = { metalness: 0.35, roughness: 0.5 }
 
 const SLAB_THICKNESS = 0.5 // 50 cm betonska ploča
 const ANKER_PLATE_SIZE = 0.2 // anker ploča 20×20 cm
 const SLAB_OVERHANG_BEYOND_ANKER = 0.1 // 10 cm iza spoljašnje ivice anker ploče
 const SLAB_EDGE_INSET = ANKER_PLATE_SIZE / 2 + SLAB_OVERHANG_BEYOND_ANKER
 
-// Paleta usklađena sa prigušenom zelenom podlogom — archviz, bez jarkih tonova
-const VIS_COLORS = {
-  post: '#586770',        // toplo čelično siva — stubovi
-  anker: '#3f484e',       // tamna anker ploča
-  binderMain: '#4a6570',  // slate plavo-zelena — glavni profili bindera
-  binderCross: '#607a84', // svetliji slate — sipke i dijagonale
-  purlin: '#874a3c',      // prigušeni iron oxide red — rožnjače
-  slab: '#b5b0a8',        // topli beton
-  background: '#d6d2cb',  // svetlija siva od betona — pozadina scene
-  dimension: '#3f5860',   // tamni slate — kotirne linije
-}
-
 const ROOF_PITCH_DEGREES_1_VODA = 8.5
 const ROOF_PITCH_DEGREES_2_VODE = 10
+
+// Pogledi: pravac kamere od centra hale (x = dužina, y = visina, z = širina)
+// fov: ugao kamere — ravni pogledi imaju mali ugao, pa izgledaju kao tehnički crtež
+const VIEWS = {
+  iso: { label: '3D', dir: [0.78, 0.62, 1], fov: 30 },
+  front: { label: 'Čeono', dir: [1, 0.04, 0], fov: 12 },
+  side: { label: 'Bočno', dir: [0, 0.04, 1], fov: 12 },
+  top: { label: 'Odozgo', dir: [0, 1, 0.001], fov: 12 },
+}
+
+// "100x100" → [0.1, 0.1] u metrima
+function parseProfileM(tip, fallbackMm) {
+  const parts = String(tip || '').split('x').map(Number)
+  const a = parts[0] > 0 ? parts[0] : fallbackMm[0]
+  const b = parts[1] > 0 ? parts[1] : (parts[0] > 0 ? parts[0] : fallbackMm[1])
+  return [a / 1000, b / 1000]
+}
+
+function SteelMaterial({ color }) {
+  return <meshStandardMaterial color={color} {...STEEL} />
+}
+
+function Post({ position, height, size }) {
+  const plate = size + 0.1
+  return (
+    <group position={position}>
+      <mesh castShadow receiveShadow>
+        <boxGeometry args={[size, height, size]} />
+        <SteelMaterial color={VIS_COLORS.post} />
+      </mesh>
+      {/* Ploča na dnu i na vrhu stuba */}
+      <mesh position={[0, -height / 2 + 0.01, 0]} castShadow receiveShadow>
+        <boxGeometry args={[plate, 0.02, plate]} />
+        <SteelMaterial color={VIS_COLORS.anker} />
+      </mesh>
+      <mesh position={[0, height / 2 - 0.01, 0]} castShadow receiveShadow>
+        <boxGeometry args={[plate, 0.02, plate]} />
+        <SteelMaterial color={VIS_COLORS.anker} />
+      </mesh>
+    </group>
+  )
+}
+
+// Greda od tačke A do tačke B
+function BeamFromTo({ from, to, size, color }) {
+  const direction = new THREE.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2])
+  const length = direction.length()
+  if (length === 0) return null
+
+  const midpoint = new THREE.Vector3((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2)
+  const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize())
+
+  return (
+    <mesh position={midpoint} quaternion={quaternion} castShadow receiveShadow>
+      <boxGeometry args={[size, length, size]} />
+      <SteelMaterial color={color} />
+    </mesh>
+  )
+}
+
+// Okrugla šipka od tačke A do tačke B (zatege)
+function RodFromTo({ from, to, radius = 0.018, color }) {
+  const direction = new THREE.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2])
+  const length = direction.length()
+  if (length === 0) return null
+
+  const midpoint = new THREE.Vector3((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2)
+  const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize())
+
+  return (
+    <mesh position={midpoint} quaternion={quaternion} castShadow>
+      <cylinderGeometry args={[radius, radius, length, 8]} />
+      <SteelMaterial color={color} />
+    </mesh>
+  )
+}
 
 function getRoofGeometry(width, padKrova) {
   const roofPitchDegrees = padKrova === 1 ? ROOF_PITCH_DEGREES_1_VODA : ROOF_PITCH_DEGREES_2_VODE
@@ -116,16 +140,10 @@ function getDiagonalBraces(stubPositions, width, padKrova, maxRoofHeight) {
     const midZ = (zA + zB) / 2
 
     let zTop, zBottom
-    if (padKrova === 1) {
-      // Pad ka nižoj strani (manji z)
-      zTop = zB
-      zBottom = zA
-    } else if (midZ <= 0) {
-      // Leva polovina: pad od sliva ka levoj ivici
+    if (padKrova === 1 || midZ <= 0) {
       zTop = zB
       zBottom = zA
     } else {
-      // Desna polovina: pad od sliva ka desnoj ivici
       zTop = zA
       zBottom = zB
     }
@@ -133,16 +151,13 @@ function getDiagonalBraces(stubPositions, width, padKrova, maxRoofHeight) {
     const topY = getStubTopHeight(zTop, width, padKrova, maxRoofHeight)
     if (topY < 0.01) continue
 
-    braces.push({
-      from: [0, 0, zBottom],
-      to: [0, topY, zTop],
-    })
+    braces.push({ from: [0, 0, zBottom], to: [0, topY, zTop] })
   }
 
   return braces
 }
 
-// Component for a binder - triangular or rectangular frame with vertical supports
+// Binder: donji pojas, gornji pojas (jedna ili dve vode), vertikale i dijagonale
 function Binder({ position, width, padKrova, maxRoofHeight, profili, stubPositions }) {
   const mainProfile = profili?.[0]
   const crossProfile = profili?.[1]
@@ -159,95 +174,52 @@ function Binder({ position, width, padKrova, maxRoofHeight, profili, stubPositio
 
   return (
     <group position={position}>
-      {padKrova === 1 ? (
-        <group>
-          <mesh position={[0, 0, 0]} castShadow receiveShadow>
-            <boxGeometry args={[mainSize, mainSize, width]} />
-            <meshStandardMaterial color={color} metalness={0.3} roughness={0.7} />
-          </mesh>
+      {/* Donji pojas */}
+      <mesh castShadow receiveShadow>
+        <boxGeometry args={[mainSize, mainSize, width]} />
+        <SteelMaterial color={color} />
+      </mesh>
 
+      {padKrova === 1 ? (
+        <>
           <mesh position={[0, maxRoofHeight / 2, width / 2]} castShadow receiveShadow>
             <boxGeometry args={[mainSize, maxRoofHeight, mainSize]} />
-            <meshStandardMaterial color={color} metalness={0.3} roughness={0.7} />
+            <SteelMaterial color={color} />
           </mesh>
-
-          <BeamFromTo
-            from={[0, 0, -width / 2]}
-            to={[0, maxRoofHeight, width / 2]}
-            size={mainSize}
-            color={color}
-          />
-
+          <BeamFromTo from={[0, 0, -width / 2]} to={[0, maxRoofHeight, width / 2]} size={mainSize} color={color} />
           {crossProfile && stubPositions && stubPositions.map((zPos, idx) => {
             const distanceFromLeft = zPos - (-width / 2)
             const topBeamY = maxRoofHeight * (1 - distanceFromLeft / width)
             const supportHeight = maxRoofHeight - topBeamY
-
             if (supportHeight < 0.01) return null
-
             return (
-              <mesh
-                key={`support-1voda-${idx}`}
-                position={[0, supportHeight / 2, zPos]}
-                castShadow
-                receiveShadow
-              >
+              <mesh key={`support-1voda-${idx}`} position={[0, supportHeight / 2, zPos]} castShadow receiveShadow>
                 <boxGeometry args={[crossSize, supportHeight, crossSize]} />
-                <meshStandardMaterial color={crossColor} metalness={0.3} roughness={0.7} />
+                <SteelMaterial color={crossColor} />
               </mesh>
             )
           })}
-        </group>
+        </>
       ) : (
-        <group>
-          <mesh position={[0, 0, 0]} castShadow receiveShadow>
-            <boxGeometry args={[mainSize, mainSize, width]} />
-            <meshStandardMaterial color={color} metalness={0.3} roughness={0.7} />
-          </mesh>
-
-          <BeamFromTo
-            from={[0, 0, -width / 2]}
-            to={[0, maxRoofHeight, 0]}
-            size={mainSize}
-            color={color}
-          />
-          <BeamFromTo
-            from={[0, 0, width / 2]}
-            to={[0, maxRoofHeight, 0]}
-            size={mainSize}
-            color={color}
-          />
-
+        <>
+          <BeamFromTo from={[0, 0, -width / 2]} to={[0, maxRoofHeight, 0]} size={mainSize} color={color} />
+          <BeamFromTo from={[0, 0, width / 2]} to={[0, maxRoofHeight, 0]} size={mainSize} color={color} />
           {crossProfile && stubPositions && stubPositions.map((zPos, idx) => {
             const distanceFromCenter = Math.abs(zPos)
-            const topBeamY = maxRoofHeight * (1 - distanceFromCenter / (width / 2))
-            const supportHeight = topBeamY
-
+            const supportHeight = maxRoofHeight * (1 - distanceFromCenter / (width / 2))
             if (supportHeight < 0.01) return null
-
             return (
-              <mesh
-                key={`support-2vode-${idx}`}
-                position={[0, supportHeight / 2, zPos]}
-                castShadow
-                receiveShadow
-              >
+              <mesh key={`support-2vode-${idx}`} position={[0, supportHeight / 2, zPos]} castShadow receiveShadow>
                 <boxGeometry args={[crossSize, supportHeight, crossSize]} />
-                <meshStandardMaterial color={crossColor} metalness={0.3} roughness={0.7} />
+                <SteelMaterial color={crossColor} />
               </mesh>
             )
           })}
-        </group>
+        </>
       )}
 
       {diagonalBraces.map((brace, idx) => (
-        <BeamFromTo
-          key={`diag-${idx}`}
-          from={brace.from}
-          to={brace.to}
-          size={crossSize}
-          color={crossColor}
-        />
+        <BeamFromTo key={`diag-${idx}`} from={brace.from} to={brace.to} size={crossSize} color={crossColor} />
       ))}
     </group>
   )
@@ -278,13 +250,10 @@ function getRoznjacePositions(width, count, padKrova) {
     for (let i = 1; i <= leftMiddleCount; i++) {
       positions.push(leftEdge + (i / (leftMiddleCount + 1)) * (leftCenter - leftEdge))
     }
-
     positions.push(leftCenter, rightCenter)
-
     for (let i = 1; i <= rightMiddleCount; i++) {
       positions.push(rightCenter + (i / (rightMiddleCount + 1)) * (rightEdge - rightCenter))
     }
-
     positions.push(rightEdge)
     return positions
   }
@@ -297,7 +266,7 @@ function getRoznjacePositions(width, count, padKrova) {
   return positions
 }
 
-// Pozicije vertikalnih sipki u binderu — 2 vode: jedna na slivu, ne dve
+// Pozicije vertikalnih šipki u binderu — 2 vode: jedna na slivu, ne dve
 function getBinderStubPositions(width, count, padKrova) {
   if (count <= 0) return []
   if (padKrova === 1) return getRoznjacePositions(width, count, padKrova)
@@ -320,9 +289,7 @@ function getBinderStubPositions(width, count, padKrova) {
   for (let i = 1; i <= leftMiddleCount; i++) {
     positions.push(leftEdge + (i / (leftMiddleCount + 1)) * (leftRidge - leftEdge))
   }
-
   positions.push(0)
-
   for (let i = 1; i <= rightMiddleCount; i++) {
     positions.push(rightRidge + (i / (rightMiddleCount + 1)) * (rightEdge - rightRidge))
   }
@@ -330,148 +297,423 @@ function getBinderStubPositions(width, count, padKrova) {
   return positions
 }
 
-// Component for roof purlins (rožnjače) - run along the length
-function RoofPurlin({ position, length, rotation, color = VIS_COLORS.purlin }) {
+// Rešetkasti nosač između dva stuba na dužoj strani: pojasevi, krajnje vertikale i cik-cak ispuna
+function Resetka({ xFrom, xTo, z, yTop, profili, visinaCm }) {
+  const [chord] = parseProfileM(profili?.[0]?.tip, [80, 60])
+  const [web] = parseProfileM(profili?.[1]?.tip, [40, 40])
+  const len = xTo - xFrom
+  // Ista geometrija kao u proračunu mase (lib/kalkulacija.js)
+  const { osovinskaVisina, brojPanela: panels } = getResetkaGeometrija(len, visinaCm, chord)
+  const yT = yTop - chord / 2
+  const yB = yT - osovinskaVisina
+  const pw = len / panels
+  const diagonals = Array.from({ length: panels }, (_, i) => {
+    const x1 = xFrom + i * pw
+    const x2 = x1 + pw
+    return i % 2 === 0 ? [[x1, yB, z], [x2, yT, z]] : [[x1, yT, z], [x2, yB, z]]
+  })
+
+  return (
+    <group>
+      <BeamFromTo from={[xFrom, yT, z]} to={[xTo, yT, z]} size={chord} color={VIS_COLORS.binderMain} />
+      <BeamFromTo from={[xFrom, yB, z]} to={[xTo, yB, z]} size={chord} color={VIS_COLORS.binderMain} />
+      <BeamFromTo from={[xFrom, yB, z]} to={[xFrom, yT, z]} size={web} color={VIS_COLORS.binderCross} />
+      <BeamFromTo from={[xTo, yB, z]} to={[xTo, yT, z]} size={web} color={VIS_COLORS.binderCross} />
+      {diagonals.map(([a, b], k) => (
+        <BeamFromTo key={k} from={a} to={b} size={web} color={VIS_COLORS.binderCross} />
+      ))}
+    </group>
+  )
+}
+
+function RoofPurlin({ position, length, rotation, profileHeight, profileWidth }) {
   return (
     <mesh position={position} rotation={rotation} castShadow receiveShadow>
-      <boxGeometry args={[length, 0.06, 0.06]} />
-      <meshStandardMaterial color={color} metalness={0.3} roughness={0.7} />
+      <boxGeometry args={[length, profileHeight, profileWidth]} />
+      <SteelMaterial color={VIS_COLORS.purlin} />
     </mesh>
   )
 }
 
-// Main shed structure component
-function ShedStructure({ length, width, height, padKrova, brojBindera, brojStubova, brojRoznjacaPoBinderu, binderProfili }) {
-  const { roofPitchAngle, maxRoofHeight } = getRoofGeometry(width, padKrova)
-  const slabTopY = SLAB_THICKNESS // gornja površina ploče — od nje kreće konstrukcija
+/**
+ * Predlog ukrućenja (nije u ceni):
+ *  - košnici: na svakom stubu, u ravni bindera, ~45° od stuba do donjeg pojasa bindera
+ *  - zatege u krstu (X): krov i obe duže strane u krajnjim poljima, plus srednje polje
+ *    tako da između dva polja sa spregom ne ostane više od 5 polja bez njega
+ *  - na strani sa rešetkama zidni krst ide ispod rešetke, između stubova na njenim krajevima
+ */
+function getUkrucenja({ length, width, height, padKrova, brojBindera, resetkeStrane, resetkeOse, resetkaVisinaM, stubSize, stubSizeR, mainSize }) {
+  const count = Math.max(0, brojBindera)
+  const brojPolja = count - 1
+  if (brojPolja < 1) return null
+  const spacing = length / brojPolja
+  const axisX = Array.from({ length: count }, (_, i) => -length / 2 + i * spacing)
+  const y0 = SLAB_THICKNESS
+  const yTop = y0 + height
+  const { roofPitchAngle, maxRoofHeight, slopeLength } = getRoofGeometry(width, padKrova)
 
-  // Calculate post positions
-  const postsPerSide = brojBindera
-  const postSpacing = postsPerSide > 1 ? length / (postsPerSide - 1) : 0
+  const srednja = Math.max(0, Math.ceil((brojPolja - 7) / 6))
+  const polja = [...new Set([
+    0,
+    ...Array.from({ length: srednja }, (_, k) => Math.round(((k + 1) * (brojPolja - 1)) / (srednja + 1))),
+    brojPolja - 1,
+  ])].sort((a, b) => a - b)
 
-  const posts = []
-  if (postsPerSide > 0) {
-    for (let i = 0; i < postsPerSide; i++) {
-      const xPos = i === 0 ? -length / 2 : (i === postsPerSide - 1 ? length / 2 : -length / 2 + i * postSpacing)
-      // Left side posts (negative Z)
-      posts.push({ position: [xPos, slabTopY + height / 2, -width / 2], height })
-      // Right side posts (positive Z)
-      posts.push({ position: [xPos, slabTopY + height / 2, width / 2], height })
+  const imaResetke = resetkeStrane > 0 && Array.isArray(resetkeOse) && resetkeOse.length > 1
+  const resetkeZ = !imaResetke ? [] : resetkeStrane >= 2 ? [width / 2, -width / 2] : [width / 2]
+
+  const zatege = []
+  // Krov: zatege leže na gornjem pojasu bindera, svaka ravan krova podeljena na kvadratna polja
+  const lift = (mainSize / 2 + 0.015) / Math.cos(roofPitchAngle)
+  const ravni = padKrova === 1
+    ? [(t) => [-width / 2 + t * width, yTop + t * maxRoofHeight + lift]]
+    : [
+        (t) => [-width / 2 + (t * width) / 2, yTop + t * maxRoofHeight + lift],
+        (t) => [width / 2 - (t * width) / 2, yTop + t * maxRoofHeight + lift],
+      ]
+  const deloviNagiba = Math.max(1, Math.round(slopeLength / spacing))
+  for (const b of polja) {
+    for (const ravan of ravni) {
+      for (let j = 0; j < deloviNagiba; j++) {
+        const [za, ya] = ravan(j / deloviNagiba)
+        const [zb, yb] = ravan((j + 1) / deloviNagiba)
+        zatege.push({ from: [axisX[b], ya, za], to: [axisX[b + 1], yb, zb], gde: 'krov' })
+        zatege.push({ from: [axisX[b], yb, zb], to: [axisX[b + 1], ya, za], gde: 'krov' })
+      }
     }
   }
 
-  // Calculate binder positions
-  const binders = []
-  for (let i = 0; i < brojBindera; i++) {
-    const xPos = postsPerSide > 1
-      ? (i === 0 ? -length / 2 : (i === postsPerSide - 1 ? length / 2 : -length / 2 + i * postSpacing))
-      : 0
-    binders.push({ position: [xPos, slabTopY + height, 0], width })
+  // Duži zidovi: krst sa spoljne strane stubova
+  const zidniRasponi = []
+  for (const z of [width / 2, -width / 2]) {
+    const naResetki = resetkeZ.includes(z)
+    const zf = z + Math.sign(z) * ((naResetki ? stubSizeR : stubSize) / 2 + 0.015)
+    const vrh = naResetki ? yTop - resetkaVisinaM - 0.03 : yTop - 0.05
+    const uradjeno = new Set()
+    for (const b of polja) {
+      let a = b
+      let c = b + 1
+      if (naResetki) {
+        for (let k = 0; k < resetkeOse.length - 1; k++) {
+          if (resetkeOse[k] <= b && b < resetkeOse[k + 1]) {
+            a = resetkeOse[k]
+            c = resetkeOse[k + 1]
+          }
+        }
+      }
+      const kljuc = `${a}-${c}`
+      if (uradjeno.has(kljuc)) continue
+      uradjeno.add(kljuc)
+      zidniRasponi.push({ a, c, naResetki })
+      zatege.push({ from: [axisX[a], y0 + 0.12, zf], to: [axisX[c], vrh, zf], gde: 'zid' })
+      zatege.push({ from: [axisX[a], vrh, zf], to: [axisX[c], y0 + 0.12, zf], gde: 'zid' })
+    }
   }
+
+  // Košnici: na svakom stubu, 45°, krak ≈ četvrtina visine (0,6–1 m)
+  const krak = Math.min(1, Math.max(0.6, height * 0.25))
+  const kosnici = []
+  axisX.forEach((x, i) => {
+    for (const z of [width / 2, -width / 2]) {
+      const naResetki = resetkeZ.includes(z)
+      if (naResetki && !resetkeOse.includes(i)) continue
+      const size = naResetki ? stubSizeR : stubSize
+      const sgn = Math.sign(z)
+      kosnici.push({
+        from: [x, yTop - krak, z - (sgn * size) / 2],
+        to: [x, yTop - mainSize / 2, z - sgn * (size / 2 + krak)],
+      })
+    }
+  })
+
+  const duzina = (e) => Math.hypot(e.to[0] - e.from[0], e.to[1] - e.from[1], e.to[2] - e.from[2])
+  return {
+    polja,
+    zatege,
+    kosnici,
+    zidniRasponi,
+    krak,
+    duzinaKosnika: kosnici.length ? duzina(kosnici[0]) : 0,
+    brojZategaKrov: zatege.filter((e) => e.gde === 'krov').length,
+    brojZategaZid: zatege.filter((e) => e.gde === 'zid').length,
+    duzinaZatega: zatege.reduce((sum, e) => sum + duzina(e), 0),
+  }
+}
+
+function Ukrucenja({ data }) {
+  if (!data) return null
+  return (
+    <group>
+      {data.kosnici.map((e, i) => (
+        <BeamFromTo key={`kosnik-${i}`} from={e.from} to={e.to} size={0.06} color={VIS_COLORS.kosnik} />
+      ))}
+      {data.zatege.map((e, i) => (
+        <RodFromTo key={`zatega-${i}`} from={e.from} to={e.to} color={VIS_COLORS.zatega} />
+      ))}
+    </group>
+  )
+}
+
+function ShedStructure({
+  length, width, height, padKrova, brojBindera, brojRoznjacaPoBinderu, binderProfili, stubTip, roznjacaTip,
+  resetkeStrane = 0, resetkeOse = null, resetkaProfili = null, resetkaVisinaCm = 50, stubTipResetke = null,
+  ukrucenja = null,
+}) {
+  const { roofPitchAngle, maxRoofHeight } = getRoofGeometry(width, padKrova)
+  const slabTopY = SLAB_THICKNESS
+
+  const [stubSize] = parseProfileM(stubTip, [100, 100])
+  const [stubSizeR] = parseProfileM(stubTipResetke || stubTip, [100, 100])
+  const [purlinH, purlinW] = parseProfileM(roznjacaTip, [60, 40])
+  const mainSize = binderProfili?.[0] ? parseFloat(binderProfili[0].tip.split('x')[0]) / 1000 : 0.08
+
+  const count = Math.max(0, brojBindera)
+  const spacing = count > 1 ? length / (count - 1) : 0
+  const axisX = Array.from({ length: count }, (_, i) => (count > 1 ? -length / 2 + i * spacing : 0))
+
+  // Rešetke: strana +z (bliža kameri) za jednu stranu, obe strane za dve
+  const imaResetke = resetkeStrane > 0 && Array.isArray(resetkeOse) && resetkeOse.length > 1
+  const resetkeZ = !imaResetke ? [] : resetkeStrane >= 2 ? [width / 2, -width / 2] : [width / 2]
+  const resetkeSegmenti = imaResetke ? resetkeOse.slice(1).map((b, j) => [axisX[resetkeOse[j]], axisX[b]]) : []
+  const imaStub = (i, z) => !resetkeZ.includes(z) || resetkeOse.includes(i)
+  const velicinaStuba = (z) => (resetkeZ.includes(z) ? stubSizeR : stubSize)
 
   const roznjacePositions = getRoznjacePositions(width, brojRoznjacaPoBinderu, padKrova)
   const stubPositions = getBinderStubPositions(width, brojRoznjacaPoBinderu, padKrova)
 
-  const roofPurlins = []
-
-  // Helper function to calculate roof purlin position
-  const calculatePurlinPosition = (zPos) => {
-    let yPos
-    let roofAngle
-
+  // Rožnjače leže na gornjem pojasu bindera
+  const purlinLift = (mainSize / 2 + purlinH / 2) / Math.cos(roofPitchAngle)
+  const roofPurlins = roznjacePositions.map((zPos) => {
     if (padKrova === 1) {
-      const distanceFromLowSide = zPos - (-width / 2)
-      const yOffset = (distanceFromLowSide / width) * maxRoofHeight
-      yPos = slabTopY + height + yOffset
-      roofAngle = roofPitchAngle
-    } else {
-      const distanceFromCenter = Math.abs(zPos)
-      const yOffset = (distanceFromCenter / (width / 2)) * maxRoofHeight
-      yPos = slabTopY + height + maxRoofHeight - yOffset
-      roofAngle = roofPitchAngle * (zPos > 0 ? -1 : 1)
+      const yOffset = ((zPos + width / 2) / width) * maxRoofHeight
+      return { position: [0, slabTopY + height + yOffset + purlinLift, zPos], rotation: [roofPitchAngle, 0, 0] }
     }
-
+    const yOffset = (Math.abs(zPos) / (width / 2)) * maxRoofHeight
     return {
-      position: [0, yPos, zPos],
-      length: length,
-      rotation: [roofAngle, 0, 0]
+      position: [0, slabTopY + height + maxRoofHeight - yOffset + purlinLift, zPos],
+      rotation: [roofPitchAngle * (zPos > 0 ? -1 : 1), 0, 0],
     }
-  }
-
-  for (const zPos of roznjacePositions) {
-    roofPurlins.push(calculatePurlinPosition(zPos))
-  }
+  })
 
   return (
     <group>
       {/* Betonska ploča — donja ivica na y=0, 10 cm šire od anker ploča sa svake strane */}
-      <mesh position={[0, SLAB_THICKNESS / 2, 0]}>
+      <mesh position={[0, SLAB_THICKNESS / 2, 0]} receiveShadow>
         <boxGeometry args={[length + 2 * SLAB_EDGE_INSET, SLAB_THICKNESS, width + 2 * SLAB_EDGE_INSET]} />
-        <meshStandardMaterial color={VIS_COLORS.slab} roughness={0.92} metalness={0.04} />
+        <meshStandardMaterial color={VIS_COLORS.slab} roughness={0.95} metalness={0} />
       </mesh>
 
-      {/* Posts */}
-      {posts.map((post, idx) => (
-        <Post key={`post-${idx}`} position={post.position} height={post.height} />
+      {axisX.map((x, i) => (
+        <group key={`osa-${x}`}>
+          {imaStub(i, -width / 2) && <Post position={[x, slabTopY + height / 2, -width / 2]} height={height} size={velicinaStuba(-width / 2)} />}
+          {imaStub(i, width / 2) && <Post position={[x, slabTopY + height / 2, width / 2]} height={height} size={velicinaStuba(width / 2)} />}
+          <Binder
+            position={[x, slabTopY + height, 0]}
+            width={width}
+            padKrova={padKrova}
+            maxRoofHeight={maxRoofHeight}
+            profili={binderProfili}
+            stubPositions={stubPositions}
+          />
+        </group>
       ))}
 
-      {/* Binders */}
-      {binders.map((binder, idx) => (
-        <Binder
-          key={`binder-${idx}`}
-          position={binder.position}
-          width={binder.width}
-          padKrova={padKrova}
-          maxRoofHeight={maxRoofHeight}
-          profili={binderProfili}
-          stubPositions={stubPositions}
-        />
-      ))}
+      {resetkeZ.map((z) =>
+        resetkeSegmenti.map(([x1, x2], j) => (
+          <Resetka key={`resetka-${z}-${j}`} xFrom={x1} xTo={x2} z={z} yTop={slabTopY + height} profili={resetkaProfili} visinaCm={resetkaVisinaCm} />
+        ))
+      )}
 
-      {/* Roof purlins (rožnjače) */}
+      <Ukrucenja data={ukrucenja} />
+
       {roofPurlins.map((purlin, idx) => (
         <RoofPurlin
           key={`purlin-${idx}`}
           position={purlin.position}
-          length={purlin.length}
           rotation={purlin.rotation}
+          length={length}
+          profileHeight={purlinH}
+          profileWidth={purlinW}
         />
       ))}
     </group>
   )
 }
 
+const getDimensionGap = (length, width) => Math.max(0.45, Math.min(length, width) * 0.1)
+
+// Prostor koji kamera mora da obuhvati: hala, ploča i kotirne linije
+function getSceneBounds(length, width, height, padKrova) {
+  const { maxRoofHeight } = getRoofGeometry(width, padKrova)
+  const gap = getDimensionGap(length, width)
+  return new THREE.Box3(
+    new THREE.Vector3(-length / 2 - SLAB_EDGE_INSET, 0, -width / 2 - gap * 0.55 - 0.3),
+    new THREE.Vector3(length / 2 + gap + 0.4, SLAB_THICKNESS + height + maxRoofHeight + 0.2, width / 2 + gap + 0.4),
+  )
+}
+
+// Kamera koja ceo prostor drži u kadru: najmanja udaljenost, pa centriranje slike
+// (perspektiva pomera bliži deo hale ka dnu kadra, pa se cilj pomera dok slika ne bude u sredini)
+function computeFit(camera, bounds, dirArr, fov, margin = 0.84) {
+  const cam = camera.clone()
+  cam.fov = fov
+  cam.updateProjectionMatrix()
+  const dir = new THREE.Vector3(...dirArr).normalize()
+  const { min, max } = bounds
+  const corners = []
+  for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+    corners.push(new THREE.Vector3(x, y, z))
+  }
+  const radius = bounds.getBoundingSphere(new THREE.Sphere()).radius
+  const p = new THREE.Vector3()
+
+  const place = (target, d) => {
+    cam.position.copy(target).addScaledVector(dir, d)
+    cam.lookAt(target)
+    cam.updateMatrixWorld()
+  }
+  const project = (c) => {
+    p.copy(c).applyMatrix4(cam.matrixWorldInverse)
+    if (p.z > -cam.near) return null
+    return p.applyMatrix4(cam.projectionMatrix)
+  }
+  const fitDistance = (target) => {
+    let lo = radius * 0.1
+    let hi = radius * 200
+    for (let i = 0; i < 40; i++) {
+      const d = (lo + hi) / 2
+      place(target, d)
+      const fits = corners.every((c) => {
+        const q = project(c)
+        return q && Math.abs(q.x) <= margin && Math.abs(q.y) <= margin
+      })
+      if (fits) hi = d
+      else lo = d
+    }
+    return hi
+  }
+
+  let target = bounds.getCenter(new THREE.Vector3())
+  let d = fitDistance(target)
+  const tanV = Math.tan(THREE.MathUtils.degToRad(fov) / 2)
+  for (let pass = 0; pass < 4; pass++) {
+    place(target, d)
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    for (const c of corners) {
+      const q = project(c)
+      if (!q) continue
+      minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x)
+      minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y)
+    }
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0)
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1)
+    target = target.clone()
+      .addScaledVector(right, ((minX + maxX) / 2) * d * tanV * cam.aspect)
+      .addScaledVector(up, ((minY + maxY) / 2) * d * tanV)
+    d = fitDistance(target)
+  }
+
+  return { position: target.clone().addScaledVector(dir, d), target, fov }
+}
+
+// Postavlja kameru tako da je cela hala u kadru; posle promene dimenzija ili pogleda glatko prelazi
+function CameraRig({ bounds, viewDir, viewFov, fitKey, controlsRef }) {
+  const camera = useThree((s) => s.camera)
+  const size = useThree((s) => s.size)
+  const latest = useRef({ bounds, viewDir, viewFov })
+  latest.current = { bounds, viewDir, viewFov }
+  const anim = useRef(null)
+  const hasFitted = useRef(false)
+
+  useEffect(() => {
+    const controls = controlsRef.current
+    const goal = computeFit(camera, latest.current.bounds, latest.current.viewDir, latest.current.viewFov)
+
+    if (!hasFitted.current || !controls) {
+      camera.fov = goal.fov
+      camera.updateProjectionMatrix()
+      camera.position.copy(goal.position)
+      camera.lookAt(goal.target)
+      if (controls) {
+        controls.target.copy(goal.target)
+        controls.update()
+        hasFitted.current = true
+      }
+      return
+    }
+
+    anim.current = {
+      t: 0,
+      fromTarget: controls.target.clone(),
+      toTarget: goal.target,
+      fromOffset: camera.position.clone().sub(controls.target),
+      toOffset: goal.position.clone().sub(goal.target),
+      fromFov: camera.fov,
+      toFov: goal.fov,
+    }
+  }, [fitKey, size.width, size.height, camera, controlsRef])
+
+  // Korisnik je uhvatio kameru — prekini animaciju
+  useEffect(() => {
+    const controls = controlsRef.current
+    if (!controls) return
+    const stop = () => { anim.current = null }
+    controls.addEventListener('start', stop)
+    return () => controls.removeEventListener('start', stop)
+  }, [controlsRef])
+
+  useFrame((_, delta) => {
+    const a = anim.current
+    const controls = controlsRef.current
+    if (!a || !controls) return
+    a.t = Math.min(1, a.t + delta / 0.7)
+    const k = 1 - Math.pow(1 - a.t, 3)
+    controls.target.lerpVectors(a.fromTarget, a.toTarget, k)
+    const dir = a.fromOffset.clone().normalize().lerp(a.toOffset.clone().normalize(), k).normalize()
+    const dist = a.fromOffset.length() + (a.toOffset.length() - a.fromOffset.length()) * k
+    camera.position.copy(controls.target).addScaledVector(dir, dist)
+    camera.fov = a.fromFov + (a.toFov - a.fromFov) * k
+    camera.updateProjectionMatrix()
+    controls.update()
+    if (a.t >= 1) anim.current = null
+  })
+
+  return null
+}
+
 const DIMENSION_LABEL_STYLE = {
   color: '#0f172a',
-  fontSize: '100px',
-  fontWeight: 700,
-  background: 'rgba(255,255,255,0.97)',
-  padding: '8px 18px',
-  borderRadius: '10px',
-  border: `3px solid ${VIS_COLORS.dimension}`,
+  fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+  fontSize: '12px',
+  fontWeight: 600,
+  lineHeight: '16px',
+  fontVariantNumeric: 'tabular-nums',
+  background: '#ffffff',
+  padding: '3px 8px',
+  borderRadius: '6px',
+  border: '1px solid #cbd5e1',
+  boxShadow: '0 1px 3px rgba(15,23,42,0.12)',
   whiteSpace: 'nowrap',
   pointerEvents: 'none',
   userSelect: 'none',
-  boxShadow: '0 2px 12px rgba(15,23,42,0.18)',
 }
 
 function DimensionLabel({ position, children, portal }) {
   return (
-    <Html position={position} center distanceFactor={2} zIndexRange={[100, 0]} portal={portal}>
+    <Html position={position} center zIndexRange={[20, 0]} portal={portal}>
       <div style={DIMENSION_LABEL_STYLE}>{children}</div>
     </Html>
   )
 }
 
-function DimensionTick({ from, to, color = VIS_COLORS.dimension }) {
-  return <Line points={[from, to]} color={color} lineWidth={2.5} />
+function DimensionTick({ from, to }) {
+  return <Line points={[from, to]} color={VIS_COLORS.dimension} lineWidth={1.5} />
 }
 
-// Kotirne linije: D (dužina), S (širina), V (visina) — strana okrenuta ka kameri
-function DimensionAnnotations({ length, width, height, slabTopY, portal }) {
-  const gap = Math.max(0.45, Math.min(length, width) * 0.1)
+// Kotirne linije: D (dužina), Š (širina), V (visina) — sa strane okrenute ka kameri
+function DimensionAnnotations({ length, width, height, slabTopY, portal, view }) {
+  const gap = getDimensionGap(length, width)
   const tick = 0.15
-  const lineColor = VIS_COLORS.dimension
 
   const xMin = -length / 2
   const xMax = length / 2
@@ -480,39 +722,93 @@ function DimensionAnnotations({ length, width, height, slabTopY, portal }) {
   const yBase = slabTopY
   const yTop = slabTopY + height
 
-  // Kamera gleda sa +X, +Z — kotiramo sa te strane
   const dZ = zMax + gap
   const dY = yBase + 0.05
   const sX = xMax + gap
   const vX = xMax + gap * 0.55
-  const vZ = zMax + gap * 0.55
+  const vZ = zMin - gap * 0.55
+
+  // U ravnim pogledima kota koja gleda ka kameri bi se preklapala sa ostalima
+  const showD = view !== 'front'
+  const showS = view !== 'side'
+  const showV = view !== 'top'
 
   return (
     <group>
-      {/* D — dužina */}
-      <DimensionTick from={[xMin, dY, dZ]} to={[xMax, dY, dZ]} color={lineColor} />
-      <DimensionTick from={[xMin, dY, dZ - tick]} to={[xMin, dY, dZ + tick]} color={lineColor} />
-      <DimensionTick from={[xMax, dY, dZ - tick]} to={[xMax, dY, dZ + tick]} color={lineColor} />
-      <DimensionLabel position={[(xMin + xMax) / 2, dY + 0.2, dZ]} portal={portal}>
-        D = {length} m
-      </DimensionLabel>
-
-      {/* S — širina */}
-      <DimensionTick from={[sX, dY, zMin]} to={[sX, dY, zMax]} color={lineColor} />
-      <DimensionTick from={[sX - tick, dY, zMin]} to={[sX + tick, dY, zMin]} color={lineColor} />
-      <DimensionTick from={[sX - tick, dY, zMax]} to={[sX + tick, dY, zMax]} color={lineColor} />
-      <DimensionLabel position={[sX, dY + 0.2, (zMin + zMax) / 2]} portal={portal}>
-        S = {width} m
-      </DimensionLabel>
-
-      {/* V — visina */}
-      <DimensionTick from={[vX, yBase, vZ]} to={[vX, yTop, vZ]} color={lineColor} />
-      <DimensionTick from={[vX - tick, yBase, vZ - tick]} to={[vX + tick, yBase, vZ + tick]} color={lineColor} />
-      <DimensionTick from={[vX - tick, yTop, vZ - tick]} to={[vX + tick, yTop, vZ + tick]} color={lineColor} />
-      <DimensionLabel position={[vX + 0.15, (yBase + yTop) / 2, vZ + 0.15]} portal={portal}>
-        V = {height} m
-      </DimensionLabel>
+      {showD && (
+        <>
+          <DimensionTick from={[xMin, dY, dZ]} to={[xMax, dY, dZ]} />
+          <DimensionTick from={[xMin, dY, dZ - tick]} to={[xMin, dY, dZ + tick]} />
+          <DimensionTick from={[xMax, dY, dZ - tick]} to={[xMax, dY, dZ + tick]} />
+          <DimensionLabel position={[(xMin + xMax) / 2, dY, dZ]} portal={portal}>D = {length} m</DimensionLabel>
+        </>
+      )}
+      {showS && (
+        <>
+          <DimensionTick from={[sX, dY, zMin]} to={[sX, dY, zMax]} />
+          <DimensionTick from={[sX - tick, dY, zMin]} to={[sX + tick, dY, zMin]} />
+          <DimensionTick from={[sX - tick, dY, zMax]} to={[sX + tick, dY, zMax]} />
+          <DimensionLabel position={[sX, dY, (zMin + zMax) / 2]} portal={portal}>Š = {width} m</DimensionLabel>
+        </>
+      )}
+      {showV && (
+        <>
+          <DimensionTick from={[vX, yBase, vZ]} to={[vX, yTop, vZ]} />
+          <DimensionTick from={[vX - tick, yBase, vZ - tick]} to={[vX + tick, yBase, vZ + tick]} />
+          <DimensionTick from={[vX - tick, yTop, vZ - tick]} to={[vX + tick, yTop, vZ + tick]} />
+          <DimensionLabel position={[vX, (yBase + yTop) / 2, vZ]} portal={portal}>V = {height} m</DimensionLabel>
+        </>
+      )}
     </group>
+  )
+}
+
+function Lights({ length, width, height }) {
+  const span = Math.max(length, width)
+  const s = span / 2 + height + 3
+  const lightPos = [span * 0.3 + 5, span * 1.3 + 16, width * 0.6 + span * 0.2 + 5]
+  const far = Math.hypot(...lightPos) + s * 2
+
+  return (
+    <>
+      <hemisphereLight args={['#ffffff', '#c7ced8', 1.6]} />
+      <directionalLight
+        castShadow
+        position={lightPos}
+        intensity={1.8}
+        shadow-mapSize={[2048, 2048]}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.03}
+      >
+        <orthographicCamera key={`${s}-${far}`} attach="shadow-camera" args={[-s, s, s, -s, 0.5, far]} />
+      </directionalLight>
+      <directionalLight position={[-lightPos[0], lightPos[1] * 0.6, -lightPos[2]]} intensity={0.6} />
+    </>
+  )
+}
+
+// Tlo: mreža od 1 m (deblje linije na 5 m) i senka
+function Ground({ length, width }) {
+  const span = Math.max(length, width)
+  return (
+    <>
+      <Grid
+        position={[0, 0.001, 0]}
+        infiniteGrid
+        cellSize={1}
+        cellThickness={0.6}
+        cellColor="#d5dbe3"
+        sectionSize={5}
+        sectionThickness={1}
+        sectionColor="#b9c2ce"
+        fadeDistance={span * 3 + 40}
+        fadeStrength={1.5}
+      />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]} receiveShadow>
+        <planeGeometry args={[span * 6 + 60, span * 6 + 60]} />
+        <shadowMaterial opacity={0.12} />
+      </mesh>
+    </>
   )
 }
 
@@ -531,70 +827,15 @@ function CaptureRegistrar({ onCaptureReady }) {
   return null
 }
 
-/** Legenda — table layout radi pouzdanog html2canvas snimka (flex/gap/backdrop-blur kvare poravnanje) */
-function VisualizationLegend({
-  brojStubova,
-  brojBindera,
-  brojRoznjacaPoBinderu,
-  ukupanBrojRoznjaca,
-}) {
-  const swatchStyle = {
-    display: 'inline-block',
-    width: 10,
-    height: 10,
-    borderRadius: 2,
-    marginRight: 4,
-    verticalAlign: 'middle',
-  }
-
-  const cellStyle = {
-    paddingRight: 10,
-    verticalAlign: 'middle',
-    whiteSpace: 'nowrap',
-    fontSize: 11,
-    lineHeight: '16px',
-    color: '#334155',
-  }
-
-  const dotCellStyle = {
-    paddingRight: 6,
-    verticalAlign: 'middle',
-    color: '#cbd5e1',
-    fontSize: 11,
-    lineHeight: '16px',
-  }
-
+function LegendItem({ color, children }) {
   return (
-    <div
-      data-legend
-      data-capture-ignore
-      className="absolute top-3 left-3 z-20 bg-white px-2.5 py-1.5 rounded-lg shadow-md border border-slate-200"
-    >
-      <table cellPadding={0} cellSpacing={0} style={{ borderCollapse: 'collapse' }}>
-        <tbody>
-          <tr>
-            <td style={cellStyle}>
-              <span style={{ ...swatchStyle, backgroundColor: VIS_COLORS.post }} />
-              Stubovi {brojStubova}
-            </td>
-            <td className="hidden sm:table-cell" style={dotCellStyle}>·</td>
-            <td style={cellStyle}>
-              <span style={{ ...swatchStyle, backgroundColor: VIS_COLORS.binderMain }} />
-              Binderi {brojBindera}
-            </td>
-            <td className="hidden sm:table-cell" style={dotCellStyle}>·</td>
-            <td style={{ ...cellStyle, paddingRight: 0 }}>
-              <span style={{ ...swatchStyle, backgroundColor: VIS_COLORS.purlin }} />
-              Rožnjače {brojRoznjacaPoBinderu}/b · {ukupanBrojRoznjaca} m
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: color }} />
+      {children}
+    </span>
   )
 }
 
-// Main visualization component
 export default function Shed3DVisualization({
   length,
   width,
@@ -605,12 +846,23 @@ export default function Shed3DVisualization({
   brojRoznjacaPoBinderu,
   ukupanBrojRoznjaca,
   binderProfili = [],
+  stubTip = '100x100',
+  roznjacaTip = '60x40',
+  resetkeStrane = 0,
+  resetkeOse = null,
+  resetkaProfili = null,
+  resetkaVisinaCm = 50,
+  stubTipResetke = null,
   onCaptureReady,
 }) {
   const containerRef = useRef(null)
+  const controlsRef = useRef(null)
   const captureFnRef = useRef(null)
   const [copyFeedback, setCopyFeedback] = useState(false)
   const [isCopying, setIsCopying] = useState(false)
+  const [view, setView] = useState('iso')
+  const [refitCount, setRefitCount] = useState(0)
+  const [prikaziUkrucenja, setPrikaziUkrucenja] = useState(false)
 
   const registerCapture = useCallback((fn) => {
     captureFnRef.current = fn
@@ -648,9 +900,7 @@ export default function Shed3DVisualization({
       if (!dataUrl) return
 
       const blob = await (await fetch(dataUrl)).blob()
-      await navigator.clipboard.write([
-        new ClipboardItem({ 'image/png': blob }),
-      ])
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
 
       setCopyFeedback(true)
       setTimeout(() => setCopyFeedback(false), 2500)
@@ -661,98 +911,214 @@ export default function Shed3DVisualization({
     }
   }
 
-  // Calculate camera position based on shed size
-  const maxDimension = Math.max(length, width, height + SLAB_THICKNESS)
-  const cameraDistance = maxDimension * 2.0
+  const selectView = (key) => {
+    setView(key)
+    setRefitCount((n) => n + 1)
+  }
+
+  const imaResetke = resetkeStrane > 0 && resetkeOse?.length > 1
+  const ukrucenja = prikaziUkrucenja
+    ? getUkrucenja({
+        length,
+        width,
+        height,
+        padKrova,
+        brojBindera,
+        resetkeStrane: imaResetke ? resetkeStrane : 0,
+        resetkeOse,
+        resetkaVisinaM: resetkaVisinaCm / 100,
+        stubSize: parseProfileM(stubTip, [100, 100])[0],
+        stubSizeR: parseProfileM(stubTipResetke || stubTip, [100, 100])[0],
+        mainSize: binderProfili?.[0] ? parseFloat(binderProfili[0].tip.split('x')[0]) / 1000 : 0.08,
+      })
+    : null
+  const formatMetar = (v) => v.toFixed(2).replace('.', ',')
+  const listaSaI = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} i ${items[items.length - 1]}`)
+  const opisPolja = ukrucenja ? listaSaI(ukrucenja.polja.map((b) => `${b + 1} (ose ${b + 1}–${b + 2})`)) : ''
+  const rasponiUzResetke = ukrucenja
+    ? [...new Set(ukrucenja.zidniRasponi.filter((r) => r.naResetki).map((r) => `${r.a + 1}–${r.c + 1}`))]
+    : []
+
+  const bounds = getSceneBounds(length, width, height, padKrova)
+  const fitKey = `${length}|${width}|${height}|${padKrova}|${view}|${refitCount}`
+  const toolbarButton = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-60 sm:text-sm'
 
   return (
     <div className="w-full">
-      <div className="mb-2 flex justify-start">
-        <button
-          type="button"
-          onClick={handleCopyToClipboard}
-          disabled={isCopying}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium text-xs sm:text-sm text-slate-800 bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 shadow-sm transition-colors"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-          </svg>
-          <span className="whitespace-nowrap">
-            {copyFeedback ? 'Kopirano!' : isCopying ? 'Kopiranje...' : 'Kopiraj sliku'}
-          </span>
-        </button>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="Pogled" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+          {Object.entries(VIEWS).map(([key, v]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => selectView(key)}
+              aria-pressed={view === key}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
+                view === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => selectView(view)} className={toolbarButton} title="Vrati celu halu u kadar">
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" />
+            </svg>
+            Centriraj
+          </button>
+          <button type="button" onClick={handleCopyToClipboard} disabled={isCopying} className={toolbarButton}>
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span className="whitespace-nowrap">
+              {copyFeedback ? 'Kopirano!' : isCopying ? 'Kopiranje...' : 'Kopiraj sliku'}
+            </span>
+          </button>
+        </div>
       </div>
 
       <div
         ref={containerRef}
-        className="w-full h-[600px] rounded-lg border border-gray-300 shadow-lg relative overflow-hidden"
-        style={{ background: `linear-gradient(to bottom, ${VIS_COLORS.background}, #cac6bf)` }}
+        className="relative h-[380px] w-full overflow-hidden rounded-lg border border-slate-200 sm:h-[560px]"
+        style={{ background: BACKGROUND_GRADIENT }}
       >
-      <Canvas
-        className="!absolute inset-0"
-        gl={{ antialias: true, preserveDrawingBuffer: true }}
-        camera={{ position: [cameraDistance, cameraDistance * 0.8, cameraDistance], fov: 50 }}
-        onCreated={({ gl }) => {
-          gl.setClearColor(VIS_COLORS.background)
-        }}
-      >
-        <CaptureRegistrar onCaptureReady={registerCapture} />
-        {/* Lighting — mekše, render stil */}
-        <ambientLight intensity={0.55} />
-        <directionalLight
-          position={[12, 14, 8]}
-          intensity={0.85}
-        />
-        <directionalLight position={[-6, 8, -4]} intensity={0.25} />
-        <pointLight position={[-10, 10, -10]} intensity={0.15} />
+        <Canvas
+          className="!absolute inset-0"
+          shadows
+          dpr={[1, 2]}
+          gl={{ antialias: true, preserveDrawingBuffer: true, alpha: true }}
+          camera={{ fov: 30, near: 0.2, far: 4000, position: [20, 14, 24] }}
+          onCreated={({ gl }) => {
+            gl.setClearColor(0x000000, 0)
+          }}
+        >
+          <CaptureRegistrar onCaptureReady={registerCapture} />
+          <Lights length={length} width={width} height={height} />
+          <Ground length={length} width={width} />
 
-        {/* Camera controls */}
-        <OrbitControls
-          enablePan={true}
-          enableZoom={true}
-          enableRotate={true}
-          minDistance={maxDimension * 0.75}
-          maxDistance={maxDimension * 5}
-          zoomSpeed={1.2}
-        />
+          <OrbitControls
+            ref={controlsRef}
+            makeDefault
+            enableDamping
+            dampingFactor={0.1}
+            minDistance={1}
+            maxDistance={3000}
+            maxPolarAngle={Math.PI / 2 - 0.02}
+            zoomSpeed={1.1}
+          />
+          <CameraRig bounds={bounds} viewDir={VIEWS[view].dir} viewFov={VIEWS[view].fov} fitKey={fitKey} controlsRef={controlsRef} />
 
-        {/* Shed structure */}
-        <ShedStructure
-          length={length}
-          width={width}
-          height={height}
-          padKrova={padKrova}
-          brojBindera={brojBindera}
-          brojStubova={brojStubova}
-          brojRoznjacaPoBinderu={brojRoznjacaPoBinderu}
-          binderProfili={binderProfili}
-        />
+          <ShedStructure
+            length={length}
+            width={width}
+            height={height}
+            padKrova={padKrova}
+            brojBindera={brojBindera}
+            brojRoznjacaPoBinderu={brojRoznjacaPoBinderu}
+            binderProfili={binderProfili}
+            stubTip={stubTip}
+            roznjacaTip={roznjacaTip}
+            resetkeStrane={resetkeStrane}
+            resetkeOse={resetkeOse}
+            resetkaProfili={resetkaProfili}
+            resetkaVisinaCm={resetkaVisinaCm}
+            stubTipResetke={stubTipResetke}
+            ukrucenja={ukrucenja}
+          />
 
-        <DimensionAnnotations
-          length={length}
-          width={width}
-          height={height}
-          slabTopY={SLAB_THICKNESS}
-          portal={containerRef}
-        />
-      </Canvas>
+          <DimensionAnnotations
+            length={length}
+            width={width}
+            height={height}
+            slabTopY={SLAB_THICKNESS}
+            portal={containerRef}
+            view={view}
+          />
+        </Canvas>
 
-      {/* Legenda */}
-      <VisualizationLegend
-        brojStubova={brojStubova}
-        brojBindera={brojBindera}
-        brojRoznjacaPoBinderu={brojRoznjacaPoBinderu}
-        ukupanBrojRoznjaca={ukupanBrojRoznjaca}
-      />
+        {/* Legenda — ne ulazi u kopiranu sliku */}
+        <div
+          data-capture-ignore
+          className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-[11px] text-slate-700 shadow-sm"
+        >
+          <LegendItem color={VIS_COLORS.post}>Stubovi {brojStubova}</LegendItem>
+          <LegendItem color={VIS_COLORS.binderMain}>Binderi {brojBindera}</LegendItem>
+          <LegendItem color={VIS_COLORS.purlin}>Rožnjače {brojRoznjacaPoBinderu}/b · {ukupanBrojRoznjaca} m</LegendItem>
+          {imaResetke && (
+            <LegendItem color={VIS_COLORS.binderCross}>Rešetke {(resetkeOse.length - 1) * resetkeStrane}</LegendItem>
+          )}
+          {ukrucenja && (
+            <>
+              <LegendItem color={VIS_COLORS.kosnik}>Košnici {ukrucenja.kosnici.length}</LegendItem>
+              <LegendItem color={VIS_COLORS.zatega}>Zatege {ukrucenja.zatege.length}</LegendItem>
+            </>
+          )}
+        </div>
 
-      {/* Dimenzije hale */}
-      <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-10 bg-white/90 backdrop-blur-sm px-3 py-2 sm:px-4 sm:py-3 rounded-lg shadow-md text-xs sm:text-sm border border-slate-200">
-        <p className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">Dimenzije hale</p>
-        <p className="text-sm sm:text-base font-bold text-slate-800">
-          {length} × {width} × {height} m
+        {/* Uputstvo — ne ulazi u kopiranu sliku */}
+        <p data-capture-ignore className="pointer-events-none absolute bottom-3 left-3 z-10 hidden text-[11px] text-slate-500 sm:block">
+          Prevuci za rotaciju · točkić za zum · desni klik za pomeranje
         </p>
-        <p className="text-[10px] sm:text-xs text-slate-500 mt-1">D × S × V</p>
+
+        {/* Dimenzije hale — ulaze u kopiranu sliku (bez flex/blur zbog html2canvas) */}
+        <div className="absolute bottom-3 right-3 z-10 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Dimenzije hale</p>
+          <p className="text-sm font-semibold tabular-nums text-slate-900 sm:text-base">
+            {length} × {width} × {height} m
+          </p>
+          <p className="text-[11px] text-slate-500">D × Š × V · {padKrova === 1 ? 'jedna voda' : 'dve vode'}</p>
+        </div>
       </div>
+
+      {/* Predlog ukrućenja: uključi / isključi */}
+      <div className="mt-3">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={prikaziUkrucenja}
+          onClick={() => setPrikaziUkrucenja((v) => !v)}
+          className="inline-flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+        >
+          <span
+            aria-hidden
+            className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${prikaziUkrucenja ? 'bg-slate-900' : 'bg-slate-300'}`}
+          >
+            <span
+              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${prikaziUkrucenja ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
+            />
+          </span>
+          Predlog košnika i zatega
+        </button>
+
+        {ukrucenja && (
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 sm:p-4">
+            <p className="font-semibold text-slate-900">
+              Predlog ukrućenja <span className="text-xs font-normal text-slate-500">· orijentaciono, nije uračunato u cenu</span>
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              <li className="flex gap-2">
+                <span aria-hidden className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: VIS_COLORS.kosnik }} />
+                <span>
+                  <strong className="font-semibold">Košnici ({ukrucenja.kosnici.length} kom):</strong> na svakom stubu, u ravni bindera, pod 45°:{' '}
+                  {formatMetar(ukrucenja.krak)} m niz stub i {formatMetar(ukrucenja.krak)} m po donjem pojasu bindera (dužina ≈ {formatMetar(ukrucenja.duzinaKosnika)} m).
+                </span>
+              </li>
+              <li className="flex gap-2">
+                <span aria-hidden className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: VIS_COLORS.zatega }} />
+                <span>
+                  <strong className="font-semibold">Zatege u krst ({ukrucenja.zatege.length} kom, ≈ {Math.ceil(ukrucenja.duzinaZatega)} m):</strong>{' '}
+                  u krovu ({ukrucenja.brojZategaKrov} kom) i na oba duža zida ({ukrucenja.brojZategaZid} kom), u {ukrucenja.polja.length > 1 ? 'poljima' : 'polju'} {opisPolja}.
+                  {rasponiUzResetke.length > 0 && <> Na strani sa rešetkama krst ide ispod rešetke, između stubova na osama {listaSaI(rasponiUzResetke)}.</>}
+                  {ukrucenja.polja.length > 2 && (
+                    <> Hala je duga, pa je krst dodat i u {ukrucenja.polja.length > 3 ? 'srednjim poljima' : 'srednjem polju'} (najviše 5 polja zaredom bez krsta).</>
+                  )}
+                </span>
+              </li>
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   )

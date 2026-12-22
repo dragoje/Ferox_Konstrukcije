@@ -675,8 +675,14 @@ export default function Projekti() {
                     <h3 className="font-semibold text-gray-900 mb-2">Konstrukcija</h3>
                     <ul className="text-sm space-y-1 text-gray-700">
                       <li>Stubovi: {detaljiProjekat.detalji.brojStubova} kom ({detaljiProjekat.detalji.tipStubova || '-'})</li>
+                      {detaljiProjekat.detalji.tipStubovaUzResetke && (
+                        <li>Od toga uz rešetke: {detaljiProjekat.detalji.brojStubovaUzResetke} kom ({detaljiProjekat.detalji.tipStubovaUzResetke})</li>
+                      )}
                       <li>Binderi: {detaljiProjekat.detalji.brojBindera} kom ({detaljiProjekat.detalji.tipBindera || '-'})</li>
                       <li>Rožnjače: {detaljiProjekat.detalji.ukupanBrojRoznjaca} m ({detaljiProjekat.detalji.tipRoznjaca || '-'})</li>
+                      {detaljiProjekat.detalji.brojResetki > 0 && (
+                        <li>Rešetkasti nosači: {detaljiProjekat.detalji.resetke} ({detaljiProjekat.detalji.tipResetki || '-'})</li>
+                      )}
                     </ul>
                   </div>
                   <div>
@@ -687,6 +693,9 @@ export default function Projekti() {
                       <li>Stubovi: {formatPrice(detaljiProjekat.detalji.cenaStubova)} €</li>
                       <li>Binderi: {formatPrice(detaljiProjekat.detalji.cenaBindera)} €</li>
                       <li>Rožnjače: {formatPrice(detaljiProjekat.detalji.cenaRoznjaca)} €</li>
+                      {detaljiProjekat.detalji.brojResetki > 0 && (
+                        <li>Rešetkasti nosači: {formatPrice(detaljiProjekat.detalji.cenaResetki)} €</li>
+                      )}
                       {detaljiProjekat.detalji.includeAnkerPloca && (
                         <li>Anker ploče: {formatPrice(detaljiProjekat.detalji.ukupnaCenaAnkerPloca)} €</li>
                       )}
@@ -701,6 +710,9 @@ export default function Projekti() {
                       <li>Stubovi: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaStubova)} kg</li>
                       <li>Binderi: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaBindera)} kg</li>
                       <li>Rožnjače: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaRoznjaca)} kg</li>
+                      {detaljiProjekat.detalji.brojResetki > 0 && (
+                        <li>Rešetkasti nosači: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaResetki)} kg</li>
+                      )}
                       <li className="font-medium pt-1">Ukupna težina: {formatPrice(detaljiProjekat.detalji.ukupnaTezina)} kg</li>
                     </ul>
                   </div>

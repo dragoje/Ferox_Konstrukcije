@@ -12,6 +12,9 @@ export default function StuboviPlanView({
   width,
   brojBindera,
   stubTip = '100x100',
+  resetkeStrane = 0,
+  resetkeOse = null,
+  stubTipResetke = null,
 }) {
   const captureRef = useRef(null)
   const [isCopying, setIsCopying] = useState(false)
@@ -19,11 +22,15 @@ export default function StuboviPlanView({
 
   const stubSizeMm = parseStubSizeMm(stubTip)
   const stubSizeCm = stubSizeMm / 10
+  // Stubovi uz rešetke mogu biti jačeg profila: širina po osama uzima polovinu stuba sa svake strane
+  const saResetkama = resetkeStrane > 0 && Array.isArray(resetkeOse) && resetkeOse.length > 1
+  const stubSizeRMm = saResetkama && stubTipResetke ? parseStubSizeMm(stubTipResetke) : stubSizeMm
+  const stubRedCm = (ri) => (saResetkama && (resetkeStrane >= 2 || ri === 1) ? stubSizeRMm : stubSizeMm) / 10
 
   const outerLengthCm = Math.round(length * 100)
   const outerWidthCm = Math.round(width * 100)
-  const centerLengthCm = Math.max(0, outerLengthCm - stubSizeCm)
-  const centerWidthCm = Math.max(0, outerWidthCm - stubSizeCm)
+  const centerLengthCm = Math.max(0, outerLengthCm - (saResetkama && resetkeStrane >= 2 ? stubSizeRMm / 10 : stubSizeCm))
+  const centerWidthCm = Math.max(0, outerWidthCm - stubRedCm(0) / 2 - stubRedCm(1) / 2)
 
   const axes = Math.max(2, brojBindera || 2)
   const spanCm = axes > 1 ? centerLengthCm / (axes - 1) : centerLengthCm
@@ -42,16 +49,23 @@ export default function StuboviPlanView({
   const rowYs = [padT, padT + plotH]
   const axisXs = Array.from({ length: axes }, (_, i) => toX(i))
 
+  // Rešetkasti nosači: donji red (jedna strana) ili oba reda; stubovi samo na krajevima rešetki
+  const imaResetke = resetkeStrane > 0 && Array.isArray(resetkeOse) && resetkeOse.length > 1
+  const resetkeRedovi = !imaResetke ? [] : resetkeStrane >= 2 ? [0, 1] : [1]
+  const imaStub = (i, ri) => !resetkeRedovi.includes(ri) || resetkeOse.includes(i)
+  const resetkeSegmenti = imaResetke ? resetkeOse.slice(1).map((b, j) => ({ a: resetkeOse[j], b })) : []
+
   const formatCm = (v) => {
     const rounded = Math.round(v * 10) / 10
     return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
   }
 
-  // Dijagonala u prvom polju (ose 1–2): dužina = √(razmak² + širina²)
-  const diagonalLengthCm = Math.sqrt(spanCm ** 2 + centerWidthCm ** 2)
+  // Dijagonala od ose 1 do prvog stuba u donjem redu: dužina = √(razmak² + širina²)
+  const diagAxis = imaResetke ? resetkeOse[1] : 1
+  const diagonalLengthCm = Math.sqrt((diagAxis * spanCm) ** 2 + centerWidthCm ** 2)
   const hasDiagonal = axes >= 2
   const diagFrom = hasDiagonal ? { x: axisXs[0], y: rowYs[0] } : null
-  const diagTo = hasDiagonal ? { x: axisXs[1], y: rowYs[1] } : null
+  const diagTo = hasDiagonal ? { x: axisXs[diagAxis], y: rowYs[1] } : null
   const diagMid = hasDiagonal
     ? { x: (diagFrom.x + diagTo.x) / 2, y: (diagFrom.y + diagTo.y) / 2 }
     : null
@@ -253,9 +267,39 @@ export default function StuboviPlanView({
               </g>
             )}
 
-            {/* Stubovi */}
+            {/* Rešetkasti nosači */}
+            {resetkeRedovi.map((ri) =>
+              resetkeSegmenti.map(({ a, b }) => {
+                const x1 = axisXs[a]
+                const x2 = axisXs[b]
+                const y = rowYs[ri]
+                const labelY = ri === 1 ? y - 30 : y + 12
+                return (
+                  <g key={`resetka-${ri}-${a}`}>
+                    <line x1={x1} y1={y - 4} x2={x2} y2={y - 4} stroke="#1d4ed8" strokeWidth="2" />
+                    <line x1={x1} y1={y + 4} x2={x2} y2={y + 4} stroke="#1d4ed8" strokeWidth="2" />
+                    <rect x={(x1 + x2) / 2 - 62} y={labelY} width={124} height={18} rx={3} fill="#ffffff" stroke="#1d4ed8" strokeWidth="0.8" />
+                    <text
+                      x={(x1 + x2) / 2}
+                      y={labelY + 13}
+                      textAnchor="middle"
+                      fontFamily="ui-sans-serif, system-ui, sans-serif"
+                      fontSize="11"
+                      fontWeight="700"
+                      fill="#1d4ed8"
+                    >
+                      REŠETKA {formatCm((b - a) * spanCm)} cm
+                    </text>
+                  </g>
+                )
+              })
+            )}
+
+            {/* Stubovi (na strani sa rešetkama: tačka gde binder leži na rešetki) */}
             {axisXs.map((x, i) =>
-              rowYs.map((y, ri) => (
+              rowYs.map((y, ri) => !imaStub(i, ri) ? (
+                <circle key={`oslonac-${i}-${ri}`} cx={x} cy={y} r={4} fill="#ffffff" stroke="#1d4ed8" strokeWidth="1.5" />
+              ) : (
                 <g key={`stub-${i}-${ri}`}>
                   <rect
                     x={x - 9}
@@ -416,8 +460,14 @@ export default function StuboviPlanView({
             </div>
             <div className="flex items-center gap-2.5">
               <span className="w-9 h-0.5 bg-red-700 shrink-0 rotate-[-25deg]" />
-              <span>DIJAGONALA (1. polje)</span>
+              <span>DIJAGONALA ({diagAxis === 1 ? '1. polje' : `polja 1–${diagAxis}`})</span>
             </div>
+            {imaResetke && (
+              <div className="flex items-center gap-2.5 mt-2.5">
+                <span className="w-9 h-2 border-y-2 border-blue-700 shrink-0" />
+                <span>REŠETKASTI NOSAČ</span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col items-start md:items-center">
@@ -426,6 +476,9 @@ export default function StuboviPlanView({
               {stubSizeMm}×{stubSizeMm}
             </div>
             <p className="mt-2 text-gray-600">STUB {stubSizeMm}x{stubSizeMm} mm</p>
+            {stubSizeRMm !== stubSizeMm && (
+              <p className="mt-1 text-gray-600">UZ REŠETKE {stubSizeRMm}x{stubSizeRMm} mm</p>
+            )}
           </div>
 
           <div>
@@ -435,6 +488,12 @@ export default function StuboviPlanView({
               <li>• Dimenzije su date po središnjim osama stubova.</li>
               <li>• Ukupna širina konstrukcije (spojne ivice) = {outerWidthCm} cm</li>
               <li>• Ukupna dužina konstrukcije (spojne ivice) = {outerLengthCm} cm</li>
+              {imaResetke && (
+                <li>
+                  • Rešetkasti nosači ({resetkeStrane === 1 ? 'donja strana' : 'obe strane'}):{' '}
+                  {resetkeSegmenti.map(({ a, b }) => formatCm((b - a) * spanCm)).join(' + ')} cm
+                </li>
+              )}
             </ul>
           </div>
         </div>
