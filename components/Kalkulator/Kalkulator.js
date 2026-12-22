@@ -50,6 +50,31 @@ const scrollToSection = (sectionId) => {
   document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
+// Na telefonu numerička tastatura nema "x": tačka, zarez, razmak, * i × između brojeva postaju "x".
+// Dužina i širina su celi brojevi, pa tek posle drugog "x" tačka ili zarez znači decimalu visine (12.6.4.5 → 12x6x4.5).
+const normalizujDimenzije = (raw) => {
+  let out = ''
+  let separatora = 0
+  let posleSeparatora = false
+  for (const ch of raw) {
+    if (/\d/.test(ch)) {
+      out += ch
+      posleSeparatora = false
+    } else if ((ch === '.' || ch === ',') && separatora >= 2) {
+      if (!posleSeparatora && !out.slice(out.lastIndexOf('x') + 1).includes('.')) out += '.'
+    } else if (/[xX×*.,\s]/.test(ch)) {
+      if (!posleSeparatora && out.length > 0 && separatora < 2) {
+        out += 'x'
+        separatora += 1
+        posleSeparatora = true
+      }
+    } else {
+      out += ch // ostali znaci ostaju, da bi se prikazala greška
+    }
+  }
+  return out
+}
+
 const parseDimenzije = (input) => {
   const trimmed = input.trim()
   if (!trimmed) return { error: 'Unesite dimenzije' }
@@ -167,7 +192,8 @@ export default function Kalkulator() {
   }
 
   // Dok se kuca: čim je unos ispravan, odmah preračunaj (bez prepisivanja polja)
-  const handleDimenzijeChange = (value) => {
+  const handleDimenzijeChange = (raw) => {
+    const value = normalizujDimenzije(raw)
     setDimenzijeInput(value)
     setDimenzijeError(null)
     const result = parseDimenzije(value)
@@ -175,7 +201,8 @@ export default function Kalkulator() {
   }
 
   // Na Enter / izlazak iz polja: formatiraj unos ili prikaži grešku
-  const applyDimenzije = (input) => {
+  const applyDimenzije = (rawInput) => {
+    const input = normalizujDimenzije(rawInput).replace(/[x.]+$/, '') // "12x6x3." → "12x6x3"
     const confirmedText = dimenzijeConfirmed ? formatDimenzije(length, width, height) : ''
     if (!input.trim()) {
       setDimenzijeError(null)
@@ -620,7 +647,7 @@ export default function Kalkulator() {
                     Dužina <strong className="text-gray-700">{length} m</strong> · Širina <strong className="text-gray-700">{width} m</strong> · Visina <strong className="text-gray-700">{height} m</strong>
                   </>
                 ) : (
-                  'Dužina × širina × visina u metrima, npr. 20x6x3'
+                  'Dužina × širina × visina u metrima, npr. 20x6x3. Na telefonu umesto x kucaj tačku: 20.6.3'
                 )
               }
             >
