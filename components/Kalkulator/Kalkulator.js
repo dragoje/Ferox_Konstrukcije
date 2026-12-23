@@ -5,7 +5,8 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import jsPDF from 'jspdf'
 import Shed3DVisualization from './Shed3DVisualization'
 import StuboviPlanView from './StuboviPlanView'
-import { Card, Field, OptionButtons, Stepper, SuggestedLegend, Collapsible, CopyIcon, CheckIcon, DownloadIcon, PlusIcon } from './ui'
+import PoljaZidova from './PoljaZidova'
+import { Card, Field, OptionButtons, Stepper, SuggestedLegend, Collapsible, DodatneOpcije, CopyIcon, CheckIcon, DownloadIcon, PlusIcon } from './ui'
 import {
   STUBOVI_PO_DUZINI,
   BINDERI_PO_SIRINI,
@@ -25,12 +26,22 @@ import {
   getSuggestedTipRoznjace,
   getSuggestedBrojBindera,
   getResetkeOpcije,
+  getResetkeRaspored,
   getSuggestedStubUzResetkeIndex,
+  getSuggestedBrojKalkanskih,
+  getSuggestedStubKalkanIndex,
+  getLetveRaspored,
+  getSuggestedBrojRedova,
+  getSuggestedTipLetve,
+  OBLOGE,
+  MAX_RASPON_LETVE,
+  ODMAK_LETVI,
 } from '@/lib/kalkulacija'
 import { addProjekat } from '@/lib/projektiStorage'
 
 const DEFAULT_CENA_PO_KG = 1.6
 const DEFAULT_CENA_MATERIJALA_PO_KG = 0.85
+const DEFAULT_CENA_LETVI_PO_KG = 1.45
 const MAPS_LINK = 'https://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7'
 
 // Broj sa zarezom kao separatorom hiljada (4,000.00)
@@ -121,6 +132,18 @@ const opisResetki = (duzine, strane) => {
   return [...grupe.entries()].map(([d, n]) => `${n} × ${d} m`).join(' + ')
 }
 
+// Otvorena polja za ponudu: "prednja strana polje 2 i 3, kalkan na kraju cela strana"
+const opisOtvorenihPolja = (zidovi) =>
+  zidovi
+    .filter((z) => z.brojZatvorenih < z.polja.length)
+    .map((z) => {
+      const naziv = z.naziv.toLowerCase()
+      if (z.brojZatvorenih === 0) return `${naziv} (cela)`.replace('kalkan na početku (cela)', 'kalkan na početku (ceo)').replace('kalkan na kraju (cela)', 'kalkan na kraju (ceo)')
+      const brojevi = z.polja.map((p, i) => (p.zatvoreno ? null : i + 1)).filter(Boolean)
+      return `${naziv} (polje ${brojevi.join(', ')})`
+    })
+    .join(', ')
+
 export default function Kalkulator() {
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -180,11 +203,33 @@ export default function Kalkulator() {
   const [resetkaNivo, setResetkaNivo] = useState(0)
   const [stubUzResetkeIndex, setStubUzResetkeIndex] = useState(null) // null = predlog (jedan jači od glavnog)
 
+  // --- Kalkanski stubovi i letve za oblogu ---
+  const [kalkani, setKalkani] = useState('bez') // 'bez' | 'pocetak' | 'kraj' | 'oba'
+  const [brojKalkanskihPoStrani, setBrojKalkanskihPoStrani] = useState(null) // null = predlog
+  const [stubKalkanIndex, setStubKalkanIndex] = useState(null) // null = predlog
+  const [obloga, setObloga] = useState('bez') // 'bez' | 'panel' | 'lim'
+  const [brojRedovaLetvi, setBrojRedovaLetvi] = useState(null) // null = predlog
+  const [odmakLetvi, setOdmakLetvi] = useState(ODMAK_LETVI.podrazumevan) // cm
+  const [cenaLetviPoKg, setCenaLetviPoKg] = useState(DEFAULT_CENA_LETVI_PO_KG)
+  const [tipLetve, setTipLetve] = useState(null) // null = predlog
+  const [izmenePolja, setIzmenePolja] = useState({}) // ključ polja → zatvoreno (true/false)
+
+  const [letveUCeni, setLetveUCeni] = useState(false)
+
+  const promeniOblogu = (nova) => {
+    if (nova === 'bez') setLetveUCeni(false)
+    setObloga(nova)
+    setBrojRedovaLetvi(null)
+    setTipLetve(null)
+  }
+
   const commitDimenzije = ({ length: newLength, width: newWidth, height: newHeight }) => {
     if (newLength !== length) {
       setBrojBindera(null)
       setBrojResetkiPoStrani(null)
     }
+    if (newWidth !== width) setBrojKalkanskihPoStrani(null)
+    if (newHeight !== height) setBrojRedovaLetvi(null)
     setLength(newLength)
     setWidth(newWidth)
     setHeight(newHeight)
@@ -230,6 +275,7 @@ export default function Kalkulator() {
   useEffect(() => {
     setSelectedStubIndex(getSuggestedStubIndex(STUBOVI_PO_DUZINI[getStubLengthFromShedHeight(height)] || []))
     setStubUzResetkeIndex(null)
+    setStubKalkanIndex(null)
   }, [height])
 
   // --- Binderi ---
@@ -263,6 +309,52 @@ export default function Kalkulator() {
   const stubUzResetke = dostupniStubovi[stubUzResetkeIdx] || selectedStub
   const ankerSrafDataUzResetke = stubUzResetke ? ANKER_SRAFO_CENA.find((item) => item.tip === stubUzResetke.tip) || null : null
 
+  // --- Kalkanski stubovi: između ugaonih stubova na početku i/ili kraju hale ---
+  const suggestedBrojKalkanskih = getSuggestedBrojKalkanskih(width)
+  const kalkanskihPoStrani = brojKalkanskihPoStrani ?? suggestedBrojKalkanskih
+  const kalkanskihPocetak = kalkani === 'pocetak' || kalkani === 'oba' ? kalkanskihPoStrani : 0
+  const kalkanskihKraj = kalkani === 'kraj' || kalkani === 'oba' ? kalkanskihPoStrani : 0
+  const razmakKalkanskih = width / (kalkanskihPoStrani + 1)
+  const suggestedStubKalkanIndex = getSuggestedStubKalkanIndex(dostupniStubovi, height, razmakKalkanskih)
+  const stubKalkanIdx = Math.min(stubKalkanIndex ?? suggestedStubKalkanIndex, Math.max(0, dostupniStubovi.length - 1))
+  const stubKalkan = dostupniStubovi[stubKalkanIdx] || null
+  const ankerSrafDataKalkan = stubKalkan ? ANKER_SRAFO_CENA.find((item) => item.tip === stubKalkan.tip) || null : null
+
+  // --- Letve za panel ili lim ---
+  const imaLetve = obloga !== 'bez'
+  const suggestedBrojRedova = imaLetve ? getSuggestedBrojRedova(height, obloga) : 0
+  const brojRedova = brojRedovaLetvi ?? suggestedBrojRedova
+  const resetkeRaspored = resetkeStrane > 0 ? getResetkeRaspored(finalBrojBindera, length, brojResetkiPoStrani) : null
+  const letve = imaLetve
+    ? getLetveRaspored({
+        length,
+        width,
+        height,
+        padKrova,
+        brojBindera: finalBrojBindera,
+        brojRedova,
+        odmak: odmakLetvi / 100,
+        maxRazmak: OBLOGE[obloga].maxRazmak,
+        resetkeStrane: resetkeRaspored?.broj > 0 ? resetkeStrane : 0,
+        resetkeOse: resetkeRaspored?.oseStubova,
+        kalkanskihPocetak,
+        kalkanskihKraj,
+        izmene: izmenePolja,
+      })
+    : null
+  const suggestedTipLetve = letve ? getSuggestedTipLetve(Object.keys(ROZNJACE), letve.maxRaspon, letve.traka) : null
+  const izabranaLetva = tipLetve ?? suggestedTipLetve
+  const letvaData = izabranaLetva ? ROZNJACE[izabranaLetva]?.['2.8'] || null : null
+  const kalkaniBezStubova = letve ? letve.predugackiZidovi.filter((z) => z.kalkan) : []
+  const straneBezStubova = letve ? letve.predugackiZidovi.filter((z) => !z.kalkan) : []
+  const dodajKalkanskeGdeTreba = () => {
+    const treba = (id) => kalkaniBezStubova.some((z) => z.id === id)
+    const pocetak = kalkanskihPocetak > 0 || treba('pocetak')
+    const kraj = kalkanskihKraj > 0 || treba('kraj')
+    setKalkani(pocetak && kraj ? 'oba' : pocetak ? 'pocetak' : 'kraj')
+    setBrojKalkanskihPoStrani(null)
+  }
+
   const calculations = izracunajKonstrukciju({
     length,
     width,
@@ -285,7 +377,18 @@ export default function Kalkulator() {
     stubUzResetke,
     ankerPlocaCenaUzResetke: stubUzResetke ? ANKER_PLOCA_CENA[stubUzResetke.tip] || 0 : 0,
     ankerSrafDataUzResetke,
+    brojKalkanskih: kalkanskihPocetak + kalkanskihKraj,
+    stubKalkan,
+    ankerPlocaCenaKalkan: stubKalkan ? ANKER_PLOCA_CENA[stubKalkan.tip] || 0 : 0,
+    ankerSrafDataKalkan,
+    letva: letvaData,
+    letveMetara: letve?.ukupnoMetara || 0,
+    cenaLetviPoKg,
+    letveUCeni,
   })
+  const imaKalkanske = calculations.brojKalkanskih > 0
+  const imaLetvi = calculations.letveMetara > 0
+  const letveKolicina = `${calculations.letveMetara} m · ${sBrojem(calculations.letveSipki, ['šipka', 'šipke', 'šipki'])} od 6 m · ${formatKg(calculations.ukupnaTezinaLetvi)} kg`
   const resetkaData = RESETKE[resetkaNivo]
   const otpadMetara = 6 - parseFloat(stubDuzina)
   const imaStubovaUzResetke = calculations.brojStubovaUzResetke > 0
@@ -438,6 +541,34 @@ export default function Kalkulator() {
       doc.text(`Ukupna cena resetki: ${calculations.ukupnaCenaResetki.toFixed(2)}€`, 20, yPos + 20)
       yPos += 30
     }
+    const pdfOdeljak = (naslov, redovi) => {
+      if (yPos > 255) {
+        doc.addPage()
+        yPos = 20
+      }
+      doc.setFontSize(14)
+      doc.setFont('helvetica', 'bold')
+      doc.text(naslov, 20, yPos)
+      yPos += 8
+      doc.setFontSize(10)
+      doc.setFont('helvetica', 'normal')
+      redovi.forEach((red, i) => doc.text(red, 20, yPos + i * 5))
+      yPos += redovi.length * 5 + 5
+    }
+    if (imaKalkanske) {
+      pdfOdeljak('Kalkanski stubovi', [
+        `Tip: ${stubOpis(stubKalkan)}, ${calculations.brojKalkanskih} kom`,
+        `Ukupna težina: ${calculations.ukupnaTezinaKalkanskih.toFixed(2)}kg`,
+        `Ukupna cena: ${calculations.ukupnaCenaKalkanskih.toFixed(2)}€`,
+      ])
+    }
+    if (imaLetvi) {
+      pdfOdeljak(`Letve za ${OBLOGE[obloga].naziv}`, [
+        `Tip: ${izabranaLetva} x 2.8mm, redova: ${brojRedova}, ukupno ${calculations.letveMetara} m`,
+        `Ukupna težina: ${calculations.ukupnaTezinaLetvi.toFixed(2)}kg`,
+        letveUCeni ? `Ukupna cena: ${calculations.ukupnaCenaLetvi.toFixed(2)}€` : 'Nisu uracunate u cenu',
+      ])
+    }
     if (yPos > 280) {
       doc.addPage()
       yPos = 20
@@ -473,6 +604,8 @@ export default function Kalkulator() {
     if (calculations.brojResetki > 0) {
       ponudaText += `Rešetkasti nosači: ${resetkaData.profili[0].tip} x ${resetkaData.profili[0].debljina}, visina ${resetkaVisina} cm\n`
     }
+    if (imaKalkanske) ponudaText += `Kalkanski stubovi: ${stubOpis(stubKalkan)}\n`
+    if (imaLetvi && letveUCeni) ponudaText += `Letve za ${OBLOGE[obloga].naziv}: ${izabranaLetva} x 2.8mm\n`
 
     const stuboviTekst = sBrojem(calculations.brojStubova, ['stub', 'stuba', 'stubova'])
     const binderiTekst = sBrojem(calculations.brojBindera, ['binder', 'bindera', 'bindera'])
@@ -480,18 +613,29 @@ export default function Kalkulator() {
       ? `\nUkupno ima ${stuboviTekst}, ${binderiTekst} i ${sBrojem(calculations.brojResetki, ['rešetkasti nosač', 'rešetkasta nosača', 'rešetkastih nosača'])} (${opisResetki(calculations.resetkeDuzine, calculations.straneSaResetkama)}).\n\n`
       : `\nUkupno ima ${stuboviTekst} i ${binderiTekst}.\n\n`
 
+    if (imaKalkanske) {
+      const gde = kalkani === 'oba' ? `(po ${kalkanskihPoStrani} na početku i na kraju hale)` : kalkani === 'pocetak' ? 'na početku hale' : 'na kraju hale'
+      ponudaText += `Uz to ${calculations.brojKalkanskih === 1 ? 'ide' : 'idu'} i ${sBrojem(calculations.brojKalkanskih, ['kalkanski stub', 'kalkanska stuba', 'kalkanskih stubova'])} ${gde}.\n\n`
+    }
+    if (imaLetvi && letveUCeni) {
+      const otvorena = opisOtvorenihPolja(letve.zidovi)
+      ponudaText += `Na zidovima su letve za postavljanje ${obloga === 'panel' ? 'panela' : 'lima'}, u ${sBrojem(brojRedova, ['red', 'reda', 'redova'])} po visini.${otvorena ? ` Otvoreno ostaje: ${otvorena}.` : ''} ${obloga === 'panel' ? 'Paneli nisu uključeni' : 'Lim nije uključen'} u cenu.\n\n`
+    }
+
     ponudaText += 'Stubovi i binderi se spajaju šrafovima, dok se rožnjače vare za L-profile koji su postavljeni na bindere.\n\n'
 
     const srafOpisi = [...new Set([
       formatAnkerSrafOpis(calculations.ankerSrafData),
       ...(imaStubovaUzResetke ? [formatAnkerSrafOpis(ankerSrafDataUzResetke)] : []),
+      ...(imaKalkanske ? [formatAnkerSrafOpis(ankerSrafDataKalkan)] : []),
     ])]
     const ankeriDeo = includeAnkerSraf
-      ? ` i anker šrafovi za beton (${srafOpisi.join(' i ')})`
+      ? `anker šrafovi za beton (${srafOpisi.join(' i ')})`
       : includeAnkerPloca
-        ? ` i anker ploče za betoniranje (${ANKER_PLOCA_OPIS})`
+        ? `anker ploče za betoniranje (${ANKER_PLOCA_OPIS})`
         : ''
-    ponudaText += `Uz konstrukciju dolaze šrafovi za bindere${ankeriDeo}. Takođe dolazi tehnički crtež sa dimenzijama i rasporedom montaže stubova.\n\n`
+    ponudaText += 'Uz konstrukciju dolazi crtež sa dimenzijama i uputstvo za montažu, tako da je možete jednostavno sami sklopiti.\n\n'
+    if (ankeriDeo) ponudaText += `U isporuku ulaze i ${ankeriDeo}.\n\n`
 
     ponudaText += 'Kompletna konstrukcija je zaštićena i ofarbana u dve ruke osnovnom antikorozivnom farbom.\n\n'
 
@@ -572,6 +716,23 @@ export default function Kalkulator() {
       tipStubovaUzResetke: imaStubovaUzResetke ? stubOpis(stubUzResetke) : null,
       cenaResetki: calculations.ukupnaCenaResetki,
       ukupnaTezinaResetki: calculations.ukupnaTezinaResetki,
+      brojKalkanskih: calculations.brojKalkanskih,
+      kalkanski: imaKalkanske ? { pocetak: kalkanskihPocetak, kraj: kalkanskihKraj, tip: stubOpis(stubKalkan) } : null,
+      cenaKalkanskih: calculations.ukupnaCenaKalkanskih,
+      ukupnaTezinaKalkanskih: calculations.ukupnaTezinaKalkanskih,
+      letve: imaLetvi
+        ? {
+            obloga: OBLOGE[obloga].naziv,
+            tip: `${izabranaLetva} x 2.8mm`,
+            redova: brojRedova,
+            metara: calculations.letveMetara,
+            sipki: calculations.letveSipki,
+            uCeni: letveUCeni,
+            otvorenaPolja: opisOtvorenihPolja(letve.zidovi) || null,
+          }
+        : null,
+      cenaLetvi: calculations.ukupnaCenaLetvi,
+      ukupnaTezinaLetvi: calculations.ukupnaTezinaLetvi,
     }
     const novi = {
       id: crypto.randomUUID(),
@@ -603,7 +764,7 @@ export default function Kalkulator() {
 
   const padKrovaTekst = padKrova === 1 ? 'jedna voda' : 'dve vode'
   const ponudaParagrafi = formatPonudaForEmail().split('\n\n')
-  const ceneIzmenjene = pricePerKg !== DEFAULT_CENA_PO_KG || cenaMaterijalaPoKg !== DEFAULT_CENA_MATERIJALA_PO_KG
+  const ceneIzmenjene = pricePerKg !== DEFAULT_CENA_PO_KG || cenaMaterijalaPoKg !== DEFAULT_CENA_MATERIJALA_PO_KG || cenaLetviPoKg !== DEFAULT_CENA_LETVI_PO_KG
 
   const brojBinderaOpcije = []
   for (let i = Math.max(2, suggestedBrojBindera - 2); i <= suggestedBrojBindera + 2; i++) {
@@ -615,6 +776,12 @@ export default function Kalkulator() {
     { value: 'sraf', label: 'Anker šrafovi', sub: ankerSrafData ? `${ankerSrafData.cena} €/stub` : null, disabled: !ankerSrafData },
     { value: 'ploca', label: 'Anker ploča', sub: ankerPlocaCenaPoStubu ? `${ankerPlocaCenaPoStubu} €/stub` : null, disabled: !ankerPlocaCenaPoStubu },
   ]
+
+  const aktivneOpcije = [
+    calculations.brojResetki > 0 && `Rešetke ${calculations.brojResetki}`,
+    imaKalkanske && `Kalkanski ${calculations.brojKalkanskih}`,
+    imaLetvi && `Letve za ${OBLOGE[obloga].naziv}`,
+  ].filter(Boolean)
 
   const kopirajDugme = (className) => (
     <button
@@ -767,92 +934,239 @@ export default function Kalkulator() {
               />
             </Field>
 
-            <Field
-              label="Rešetke umesto stubova"
-              hint={
-                resetkeOpcije.length === 0 ? (
-                  'Potrebna su bar 3 bindera.'
-                ) : calculations.brojResetki > 0 ? null : (
-                  'Rešetkasti nosač zamenjuje stubove na dužoj strani; stubovi ostaju samo na njegovim krajevima.'
-                )
-              }
-            >
-              <OptionButtons
-                ariaLabel="Rešetke umesto stubova"
-                value={resetkeOpcije.length === 0 ? 0 : resetkeStrane}
-                onChange={setResetkeStrane}
-                options={[
-                  { value: 0, label: 'Bez' },
-                  { value: 1, label: 'Jedna strana', disabled: resetkeOpcije.length === 0 },
-                  { value: 2, label: 'Obe strane', disabled: resetkeOpcije.length === 0 },
-                ]}
-              />
-              {calculations.brojResetki > 0 && (
-                <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
-                  <div>
-                    <p className="mb-1.5 text-xs font-medium text-gray-600">Broj rešetki po strani</p>
-                    <OptionButtons
-                      ariaLabel="Broj rešetki po strani"
-                      value={calculations.resetkeDuzine.length}
-                      onChange={setBrojResetkiPoStrani}
-                      options={resetkeOpcije.map((o) => {
-                        const duzine = [...new Set(o.duzine.map((d) => formatM(Math.round(d * 100) / 100)))]
-                        return {
-                          value: o.broj,
-                          label: sBrojem(o.broj, ['rešetka', 'rešetke', 'rešetki']),
-                          sub: duzine.length === 1 ? `po ${duzine[0]} m` : `${o.duzine.map((d) => formatM(Math.round(d * 100) / 100)).join(' + ')} m`,
-                        }
-                      })}
-                    />
-                    <p className="mt-1.5 text-xs text-gray-500">
-                      Stubovi na {calculations.straneSaResetkama === 1 ? 'toj strani' : 'tim stranama'} stoje samo na osama{' '}
-                      {calculations.resetkeOseStubova.map((i) => i + 1).join(', ')} (ukupno osa: {finalBrojBindera})
-                    </p>
+            <DodatneOpcije title="Dodatne opcije" aktivno={aktivneOpcije}>
+              <Field
+                label="Rešetke umesto stubova"
+                hint={
+                  resetkeOpcije.length === 0 ? (
+                    'Potrebna su bar 3 bindera.'
+                  ) : calculations.brojResetki > 0 ? null : (
+                    'Rešetkasti nosač zamenjuje stubove na dužoj strani; stubovi ostaju samo na njegovim krajevima.'
+                  )
+                }
+              >
+                <OptionButtons
+                  ariaLabel="Rešetke umesto stubova"
+                  value={resetkeOpcije.length === 0 ? 0 : resetkeStrane}
+                  onChange={setResetkeStrane}
+                  options={[
+                    { value: 0, label: 'Bez' },
+                    { value: 1, label: 'Jedna strana', disabled: resetkeOpcije.length === 0 },
+                    { value: 2, label: 'Obe strane', disabled: resetkeOpcije.length === 0 },
+                  ]}
+                />
+                {calculations.brojResetki > 0 && (
+                  <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Broj rešetki po strani</p>
+                      <OptionButtons
+                        ariaLabel="Broj rešetki po strani"
+                        value={calculations.resetkeDuzine.length}
+                        onChange={setBrojResetkiPoStrani}
+                        options={resetkeOpcije.map((o) => {
+                          const duzine = [...new Set(o.duzine.map((d) => formatM(Math.round(d * 100) / 100)))]
+                          return {
+                            value: o.broj,
+                            label: sBrojem(o.broj, ['rešetka', 'rešetke', 'rešetki']),
+                            sub: duzine.length === 1 ? `po ${duzine[0]} m` : `${o.duzine.map((d) => formatM(Math.round(d * 100) / 100)).join(' + ')} m`,
+                          }
+                        })}
+                      />
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        Stubovi na {calculations.straneSaResetkama === 1 ? 'toj strani' : 'tim stranama'} stoje samo na osama{' '}
+                        {calculations.resetkeOseStubova.map((i) => i + 1).join(', ')} (ukupno osa: {finalBrojBindera})
+                      </p>
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Visina rešetke</p>
+                      <Stepper
+                        ariaLabel="Visina rešetke u cm"
+                        value={resetkaVisina}
+                        onChange={setResetkaVisina}
+                        min={RESETKA_VISINA.min}
+                        max={RESETKA_VISINA.max}
+                        step={RESETKA_VISINA.korak}
+                        unit="cm"
+                      />
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Nosivost rešetke</p>
+                      <OptionButtons
+                        ariaLabel="Nosivost rešetke"
+                        value={resetkaNivo}
+                        onChange={setResetkaNivo}
+                        options={RESETKE.map((v, index) => ({ value: index, label: v.nosivost }))}
+                      />
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        {resetkaData.profili.map((p) => `${p.uloga} ${profilOpis(p)}`).join(' · ')} · {resetkeMaseOpis()} ({resetkaKgPoM.toFixed(1)} kg/m, procena)
+                      </p>
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Stubovi uz rešetke</p>
+                      <OptionButtons
+                        ariaLabel="Profil stubova uz rešetke"
+                        value={stubUzResetkeIdx}
+                        onChange={setStubUzResetkeIndex}
+                        options={dostupniStubovi.map((stub, index) => ({
+                          value: index,
+                          label: stub.tip,
+                          sub: stub.debljina,
+                          suggested: index === suggestedStubUzResetkeIndex,
+                        }))}
+                      />
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        {calculations.brojStubovaUzResetke} kom · {calculations.tezinaStubaUzResetke} kg po stubu · nose binder i krajeve rešetki, pa je predlog jedan profil jači od ostalih stubova
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="mb-1.5 text-xs font-medium text-gray-600">Visina rešetke</p>
-                    <Stepper
-                      ariaLabel="Visina rešetke u cm"
-                      value={resetkaVisina}
-                      onChange={setResetkaVisina}
-                      min={RESETKA_VISINA.min}
-                      max={RESETKA_VISINA.max}
-                      step={RESETKA_VISINA.korak}
-                      unit="cm"
-                    />
+                )}
+              </Field>
+
+              <Field
+                label="Kalkanski stubovi"
+                hint={kalkani === 'bez' ? 'Stubovi između ugaonih, na čelu hale. Idu do donjeg pojasa bindera.' : null}
+              >
+                <OptionButtons
+                  ariaLabel="Kalkanski stubovi"
+                  value={kalkani}
+                  onChange={setKalkani}
+                  options={[
+                    { value: 'bez', label: 'Bez' },
+                    { value: 'pocetak', label: 'Na početku' },
+                    { value: 'kraj', label: 'Na kraju' },
+                    { value: 'oba', label: 'Na oba' },
+                  ]}
+                />
+                {kalkani !== 'bez' && (
+                  <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Broj stubova po kalkanu</p>
+                      <OptionButtons
+                        ariaLabel="Broj kalkanskih stubova po strani"
+                        value={kalkanskihPoStrani}
+                        onChange={setBrojKalkanskihPoStrani}
+                        options={[1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n), suggested: n === suggestedBrojKalkanskih }))}
+                      />
+                      <p className="mt-1.5 text-xs text-gray-500">Razmak po širini {razmakKalkanskih.toFixed(2)} m</p>
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Profil</p>
+                      <OptionButtons
+                        ariaLabel="Profil kalkanskih stubova"
+                        value={stubKalkanIdx}
+                        onChange={setStubKalkanIndex}
+                        options={dostupniStubovi.map((stub, index) => ({
+                          value: index,
+                          label: stub.tip,
+                          sub: stub.debljina,
+                          suggested: index === suggestedStubKalkanIndex,
+                        }))}
+                      />
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        {calculations.brojKalkanskih} kom · {calculations.tezinaKalkanskog} kg po stubu · ne nose krov, pa je predlog prema vetru na zid
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="mb-1.5 text-xs font-medium text-gray-600">Nosivost rešetke</p>
-                    <OptionButtons
-                      ariaLabel="Nosivost rešetke"
-                      value={resetkaNivo}
-                      onChange={setResetkaNivo}
-                      options={RESETKE.map((v, index) => ({ value: index, label: v.nosivost }))}
-                    />
-                    <p className="mt-1.5 text-xs text-gray-500">
-                      {resetkaData.profili.map((p) => `${p.uloga} ${profilOpis(p)}`).join(' · ')} · {resetkeMaseOpis()} ({resetkaKgPoM.toFixed(1)} kg/m, procena)
-                    </p>
+                )}
+              </Field>
+
+              <Field
+                label="Letve za zidove"
+                hint={imaLetve ? null : 'Horizontalni profili za uspravno postavljen panel ili lim.'}
+              >
+                <OptionButtons
+                  ariaLabel="Letve za zidove"
+                  value={obloga}
+                  onChange={promeniOblogu}
+                  options={[
+                    { value: 'bez', label: 'Bez' },
+                    { value: 'panel', label: 'Za panel' },
+                    { value: 'lim', label: 'Za lim' },
+                  ]}
+                />
+                {imaLetve && (
+                  <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Broj redova po visini</p>
+                      <OptionButtons
+                        ariaLabel="Broj redova letvi"
+                        value={brojRedova}
+                        onChange={setBrojRedovaLetvi}
+                        options={[2, 3, 4, 5, 6, 7].map((n) => ({ value: n, label: String(n), suggested: n === suggestedBrojRedova }))}
+                      />
+                      <p className={`mt-1.5 text-xs ${letve.razmak > OBLOGE[obloga].maxRazmak + 1e-9 ? 'text-amber-800' : 'text-gray-500'}`}>
+                        Razmak {letve.razmak.toFixed(2)} m.{' '}
+                        {letve.razmak > OBLOGE[obloga].maxRazmak + 1e-9
+                          ? `Preporuka za ${OBLOGE[obloga].naziv} je najviše ${String(OBLOGE[obloga].maxRazmak).replace('.', ',')} m.`
+                          : `Na kalkanu je red manje, jer se gore obloga hvata za binder.${padKrova === 1 ? ' Viša strana ima još red pri vrhu krova.' : ''}`}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Odmak prvog reda od poda i zadnjeg od vrha</p>
+                      <Stepper
+                        ariaLabel="Odmak letvi u cm"
+                        value={odmakLetvi}
+                        onChange={setOdmakLetvi}
+                        min={ODMAK_LETVI.min}
+                        max={ODMAK_LETVI.max}
+                        step={ODMAK_LETVI.korak}
+                        unit="cm"
+                      />
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Koja polja se zatvaraju</p>
+                      <PoljaZidova zidovi={letve.zidovi} onChange={(izmene) => setIzmenePolja((prev) => ({ ...prev, ...izmene }))} />
+                    </div>
+                    {kalkaniBezStubova.length > 0 && (
+                      <div className="rounded-md bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+                        <p>
+                          {kalkaniBezStubova.map((z) => z.naziv).join(' i ')}: letva bi imala raspon {formatM(Math.max(...kalkaniBezStubova.map((z) => z.maxRaspon)))} m, a šipka je {MAX_RASPON_LETVE} m. Tu trebaju kalkanski stubovi.
+                        </p>
+                        <button type="button" onClick={dodajKalkanskeGdeTreba} className="mt-2 rounded-md bg-gray-900 px-3 py-2 font-medium text-white hover:bg-gray-800">
+                          Dodaj kalkanske stubove
+                        </button>
+                      </div>
+                    )}
+                    {straneBezStubova.length > 0 && (
+                      <p className="rounded-md bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+                        {straneBezStubova.map((z) => z.naziv).join(' i ')}: raspon između stubova je {formatM(Math.max(...straneBezStubova.map((z) => z.maxRaspon)))} m, previše za letvu. Otvorite tu stranu, dodajte bindere ili uzmite kraće rešetke.
+                      </p>
+                    )}
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Profil letvi</p>
+                      <OptionButtons
+                        ariaLabel="Profil letvi"
+                        value={izabranaLetva}
+                        onChange={setTipLetve}
+                        options={Object.keys(ROZNJACE).map((tip) => ({ value: tip, label: tip, suggested: tip === suggestedTipLetve }))}
+                      />
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        Predlog za raspon {letve.maxRaspon.toFixed(2)} m, profil na kant, vetar 0,6 kN/m²
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-gray-300 bg-white p-3">
+                      <p className="text-xs font-medium text-gray-600">Ukupno profila {izabranaLetva} × 2.8mm</p>
+                      <p className="mt-0.5 text-lg font-bold tabular-nums text-gray-900">{calculations.letveMetara} m</p>
+                      <p className="text-sm tabular-nums text-gray-700">
+                        {sBrojem(calculations.letveSipki, ['šipka', 'šipke', 'šipki'])} od 6 m · {formatKg(calculations.ukupnaTezinaLetvi)} kg
+                      </p>
+                      <p className="mt-0.5 text-xs text-gray-500">Bez otpada od sečenja</p>
+                      <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-sm text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={letveUCeni}
+                          onChange={(e) => setLetveUCeni(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-gray-900"
+                        />
+                        <span>
+                          Dodaj letve u cenu: {formatPrice(calculations.ukupnaCenaLetvi)} € ({cenaLetviPoKg.toFixed(2)} €/kg)
+                        </span>
+                      </label>
+                    </div>
                   </div>
-                  <div>
-                    <p className="mb-1.5 text-xs font-medium text-gray-600">Stubovi uz rešetke</p>
-                    <OptionButtons
-                      ariaLabel="Profil stubova uz rešetke"
-                      value={stubUzResetkeIdx}
-                      onChange={setStubUzResetkeIndex}
-                      options={dostupniStubovi.map((stub, index) => ({
-                        value: index,
-                        label: stub.tip,
-                        sub: stub.debljina,
-                        suggested: index === suggestedStubUzResetkeIndex,
-                      }))}
-                    />
-                    <p className="mt-1.5 text-xs text-gray-500">
-                      {calculations.brojStubovaUzResetke} kom · {calculations.tezinaStubaUzResetke} kg po stubu · nose binder i krajeve rešetki, pa je predlog jedan profil jači od ostalih stubova
-                    </p>
-                  </div>
-                </div>
-              )}
-            </Field>
+                )}
+              </Field>
+            </DodatneOpcije>
           </Card>
 
           {/* Rezime sa cenom */}
@@ -896,14 +1210,35 @@ export default function Kalkulator() {
                     value={calculations.ukupnaCenaResetki}
                   />
                 )}
+                {imaKalkanske && (
+                  <CostRow
+                    label="Kalkanski stubovi"
+                    detail={`${calculations.brojKalkanskih} × ${stubKalkan.tip} ${stubKalkan.debljina} · ${formatKg(calculations.ukupnaTezinaKalkanskih)} kg`}
+                    value={calculations.ukupnaCenaKalkanskih}
+                  />
+                )}
+                {imaLetvi && letveUCeni && (
+                  <CostRow
+                    label={`Letve za ${OBLOGE[obloga].naziv}`}
+                    detail={`${calculations.letveMetara} m · ${izabranaLetva} · ${sBrojem(brojRedova, ['red', 'reda', 'redova'])} · ${formatKg(calculations.ukupnaTezinaLetvi)} kg × ${cenaLetviPoKg.toFixed(2)} €`}
+                    value={calculations.ukupnaCenaLetvi}
+                  />
+                )}
                 {calculations.ukupnaCenaAnkera > 0 && (
                   <CostRow
                     label={includeAnkerSraf ? 'Anker šrafovi' : 'Anker ploče'}
-                    detail={`${calculations.brojStubova} × ${includeAnkerSraf ? formatAnkerSrafOpis(ankerSrafData) : 'anker ploča'}`}
+                    detail={`${calculations.brojAnkerisanih} × ${includeAnkerSraf ? formatAnkerSrafOpis(ankerSrafData) : 'anker ploča'}`}
                     value={calculations.ukupnaCenaAnkera}
                   />
                 )}
               </div>
+
+              {imaLetvi && !letveUCeni && (
+                <div className="mt-3 rounded-md bg-gray-50 px-2.5 py-2 text-xs text-gray-600">
+                  <p className="font-medium text-gray-900">Letve {izabranaLetva} × 2.8mm · nisu u ceni</p>
+                  <p className="mt-0.5 tabular-nums">{letveKolicina}</p>
+                </div>
+              )}
 
               <div className="mt-3 space-y-0.5 text-xs text-gray-500">
                 <p>
@@ -992,6 +1327,11 @@ export default function Kalkulator() {
               resetkaProfili={resetkaData.profili}
               resetkaVisinaCm={resetkaVisina}
               stubTipResetke={stubUzResetke?.tip}
+              kalkanskihPocetak={kalkanskihPocetak}
+              kalkanskihKraj={kalkanskihKraj}
+              stubTipKalkan={stubKalkan?.tip}
+              letve={letve}
+              letvaTip={izabranaLetva}
               onCaptureReady={(fn) => { capture3DRef.current = fn }}
             />
           </Card>
@@ -1010,6 +1350,9 @@ export default function Kalkulator() {
               resetkeStrane={calculations.straneSaResetkama}
               resetkeOse={calculations.resetkeOseStubova}
               stubTipResetke={imaStubovaUzResetke ? stubUzResetke?.tip : null}
+              kalkanskihPocetak={kalkanskihPocetak}
+              kalkanskihKraj={kalkanskihKraj}
+              stubTipKalkan={imaKalkanske ? stubKalkan?.tip : null}
             />
           </Card>
 
@@ -1018,9 +1361,9 @@ export default function Kalkulator() {
             <OptionButtons ariaLabel="Ankerisanje" value={ankerisanje} onChange={setAnkerisanje} options={ankerOpcije} />
             <p className="mt-2 text-xs text-gray-500">
               {includeAnkerSraf && ankerSrafData
-                ? `${formatAnkerSrafOpis(ankerSrafData)} · ${calculations.brojStubova} kom · ukupno ${formatPrice(calculations.ukupnaCenaAnkerSraf)} €`
+                ? `${formatAnkerSrafOpis(ankerSrafData)} · ${calculations.brojAnkerisanih} kom · ukupno ${formatPrice(calculations.ukupnaCenaAnkerSraf)} €`
                 : includeAnkerPloca
-                  ? `${ANKER_PLOCA_OPIS} · ${calculations.brojStubova} kom · ukupno ${formatPrice(calculations.ukupnaCenaAnkerPloca)} €`
+                  ? `${ANKER_PLOCA_OPIS} · ${calculations.brojAnkerisanih} kom · ukupno ${formatPrice(calculations.ukupnaCenaAnkerPloca)} €`
                   : 'Ankeri nisu uključeni u cenu ni u tekst ponude.'}
             </p>
           </Card>
@@ -1036,7 +1379,7 @@ export default function Kalkulator() {
               </>
             }
           >
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2">
               <label className="flex flex-col text-sm font-medium text-gray-700">
                 Cena po kg (€/kg)
                 <input
@@ -1058,6 +1401,17 @@ export default function Kalkulator() {
                   onChange={(e) => setCenaMaterijalaPoKg(parseFloat(e.target.value) || 0)}
                 />
                 <span className="mt-1 text-xs font-normal text-gray-500">Za otpad stubova od 4,5 i 5 m</span>
+              </label>
+              <label className="flex flex-col text-sm font-medium text-gray-700">
+                Cena letvi (€/kg)
+                <input
+                  type="number"
+                  step="0.05"
+                  className="mt-1 rounded-lg border border-gray-300 px-3 py-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  value={cenaLetviPoKg}
+                  onChange={(e) => setCenaLetviPoKg(parseFloat(e.target.value) || 0)}
+                />
+                <span className="mt-1 text-xs font-normal text-gray-500">Za letve za panel ili lim (podrazumevano {DEFAULT_CENA_LETVI_PO_KG})</span>
               </label>
               <label className="flex flex-col text-sm font-medium text-gray-700">
                 Naziv projekta (za PDF)

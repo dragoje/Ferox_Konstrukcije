@@ -141,6 +141,28 @@ export function Collapsible({ id, title, meta, children }) {
   )
 }
 
+// Padajući meni unutar kartice za opcije koje se retko koriste; `aktivno` se vidi i kad je zatvoren
+export function DodatneOpcije({ title, aktivno = [], children }) {
+  return (
+    <details className="group mt-3.5 rounded-lg border border-gray-300">
+      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 [&::-webkit-details-marker]:hidden">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <span className="font-medium text-gray-900">{title}</span>
+          {aktivno.length > 0 ? (
+            aktivno.map((tekst) => (
+              <span key={tekst} className="rounded bg-gray-900 px-1.5 py-0.5 text-xs font-medium text-white">{tekst}</span>
+            ))
+          ) : (
+            <span className="text-xs text-gray-500">rešetke, kalkanski stubovi, letve za panel ili lim</span>
+          )}
+        </span>
+        <ChevronIcon className="h-4 w-4 shrink-0 text-gray-500 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-gray-200 p-3 sm:p-4">{children}</div>
+    </details>
+  )
+}
+
 export function CopyIcon({ className = 'h-4 w-4' }) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>

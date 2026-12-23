@@ -683,6 +683,17 @@ export default function Projekti() {
                       {detaljiProjekat.detalji.brojResetki > 0 && (
                         <li>Rešetkasti nosači: {detaljiProjekat.detalji.resetke} ({detaljiProjekat.detalji.tipResetki || '-'})</li>
                       )}
+                      {detaljiProjekat.detalji.kalkanski && (
+                        <li>
+                          Kalkanski stubovi: {detaljiProjekat.detalji.brojKalkanskih} kom ({detaljiProjekat.detalji.kalkanski.tip}), početak {detaljiProjekat.detalji.kalkanski.pocetak}, kraj {detaljiProjekat.detalji.kalkanski.kraj}
+                        </li>
+                      )}
+                      {detaljiProjekat.detalji.letve && (
+                        <li>
+                          Letve za {detaljiProjekat.detalji.letve.obloga}: {detaljiProjekat.detalji.letve.metara} m ({detaljiProjekat.detalji.letve.tip}), redova {detaljiProjekat.detalji.letve.redova}{detaljiProjekat.detalji.letve.uCeni === false && ', nisu u ceni'}
+                          {detaljiProjekat.detalji.letve.otvorenaPolja && `, otvoreno: ${detaljiProjekat.detalji.letve.otvorenaPolja}`}
+                        </li>
+                      )}
                     </ul>
                   </div>
                   <div>
@@ -695,6 +706,12 @@ export default function Projekti() {
                       <li>Rožnjače: {formatPrice(detaljiProjekat.detalji.cenaRoznjaca)} €</li>
                       {detaljiProjekat.detalji.brojResetki > 0 && (
                         <li>Rešetkasti nosači: {formatPrice(detaljiProjekat.detalji.cenaResetki)} €</li>
+                      )}
+                      {detaljiProjekat.detalji.kalkanski && (
+                        <li>Kalkanski stubovi: {formatPrice(detaljiProjekat.detalji.cenaKalkanskih)} €</li>
+                      )}
+                      {detaljiProjekat.detalji.letve?.uCeni && (
+                        <li>Letve za zidove: {formatPrice(detaljiProjekat.detalji.cenaLetvi)} €</li>
                       )}
                       {detaljiProjekat.detalji.includeAnkerPloca && (
                         <li>Anker ploče: {formatPrice(detaljiProjekat.detalji.ukupnaCenaAnkerPloca)} €</li>
@@ -712,6 +729,12 @@ export default function Projekti() {
                       <li>Rožnjače: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaRoznjaca)} kg</li>
                       {detaljiProjekat.detalji.brojResetki > 0 && (
                         <li>Rešetkasti nosači: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaResetki)} kg</li>
+                      )}
+                      {detaljiProjekat.detalji.kalkanski && (
+                        <li>Kalkanski stubovi: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaKalkanskih)} kg</li>
+                      )}
+                      {detaljiProjekat.detalji.letve && (
+                        <li>Letve za zidove: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaLetvi)} kg{!detaljiProjekat.detalji.letve.uCeni && ' (nije u zbiru)'}</li>
                       )}
                       <li className="font-medium pt-1">Ukupna težina: {formatPrice(detaljiProjekat.detalji.ukupnaTezina)} kg</li>
                     </ul>

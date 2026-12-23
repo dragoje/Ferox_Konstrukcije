@@ -31,6 +31,12 @@
  *   (veća visina → duže, ali ređe dijagonale, pa masa raste samo malo; računica u lib/kalkulacija.js)
  *   cena = masa × cena po kg. Ovo je PROCENA: uporedite sa stvarnom masom neke urađene rešetke.
  *
+ * KALKANSKI STUBOVI: isto kao STUBOVI (tezina × cena po kg + otpad + ploca), profil se bira posebno
+ *
+ * LETVE ZA PANEL ILI LIM
+ *   cena = metara × kg/m (masa iz ROZNJACE) × cena letvi po kg (podrazumevano 1,45 €/kg: samo čišćenje i farbanje)
+ *   Ulaze u cenu hale samo kad je čekirano "Dodaj letve u cenu"; inače se samo ispisuje količina.
+ *
  * Unosi označeni sa "// novo" dodati su u decembru 2026. po ovim formulama: proverite ih.
  * Nova veličina stuba (npr. 160x160) traži i cenu ploče i cene ankera (ANKER_PLOCA_CENA, ANKER_SRAFO_CENA).
  */

@@ -15,6 +15,9 @@ export default function StuboviPlanView({
   resetkeStrane = 0,
   resetkeOse = null,
   stubTipResetke = null,
+  kalkanskihPocetak = 0,
+  kalkanskihKraj = 0,
+  stubTipKalkan = null,
 }) {
   const captureRef = useRef(null)
   const [isCopying, setIsCopying] = useState(false)
@@ -54,6 +57,13 @@ export default function StuboviPlanView({
   const resetkeRedovi = !imaResetke ? [] : resetkeStrane >= 2 ? [0, 1] : [1]
   const imaStub = (i, ri) => !resetkeRedovi.includes(ri) || resetkeOse.includes(i)
   const resetkeSegmenti = imaResetke ? resetkeOse.slice(1).map((b, j) => ({ a: resetkeOse[j], b })) : []
+
+  // Kalkanski stubovi: ravnomerno između ugaonih, na prvoj i/ili poslednjoj osi
+  const kalkani = [
+    { osa: 0, broj: kalkanskihPocetak, naziv: 'osa 1', kotaX: padL - 22 },
+    { osa: axes - 1, broj: kalkanskihKraj, naziv: `osa ${axes}`, kotaX: padL + plotW + 24 },
+  ].filter((k) => k.broj > 0)
+  const kalkanY = (k, broj) => rowYs[0] + (k * plotH) / (broj + 1)
 
   const formatCm = (v) => {
     const rounded = Math.round(v * 10) / 10
@@ -316,6 +326,40 @@ export default function StuboviPlanView({
               ))
             )}
 
+            {/* Kalkanski stubovi i razmaci po širini */}
+            {kalkani.map(({ osa, broj, kotaX }) => (
+              <g key={`kalkan-${osa}`}>
+                {Array.from({ length: broj }, (_, k) => {
+                  const x = axisXs[osa]
+                  const y = kalkanY(k + 1, broj)
+                  return (
+                    <g key={k}>
+                      <rect x={x - 8} y={y - 8} width={16} height={16} fill="#111827" stroke="#111827" strokeWidth="1.5" />
+                      <line x1={x - 5} y1={y} x2={x + 5} y2={y} stroke="#ffffff" strokeWidth="1.2" />
+                      <line x1={x} y1={y - 5} x2={x} y2={y + 5} stroke="#ffffff" strokeWidth="1.2" />
+                    </g>
+                  )
+                })}
+                {Array.from({ length: broj + 1 }, (_, k) => {
+                  const y = (kalkanY(k, broj) + kalkanY(k + 1, broj)) / 2
+                  return (
+                    <text
+                      key={`kota-${k}`}
+                      x={kotaX}
+                      y={y}
+                      textAnchor="middle"
+                      fontFamily="ui-sans-serif, system-ui, sans-serif"
+                      fontSize="12"
+                      fill="#111827"
+                      transform={`rotate(-90 ${kotaX} ${y})`}
+                    >
+                      {formatCm(centerWidthCm / (broj + 1))}
+                    </text>
+                  )
+                })}
+              </g>
+            ))}
+
             {/* Brojevi osa */}
             {axisXs.map((x, i) => (
               <g key={`num-${i}`}>
@@ -451,6 +495,12 @@ export default function StuboviPlanView({
               </span>
               <span>STUB (POZICIJA)</span>
             </div>
+            {kalkani.length > 0 && (
+              <div className="flex items-center gap-2.5 mb-2.5">
+                <span className="w-4 h-4 bg-gray-900 shrink-0" />
+                <span>KALKANSKI STUB</span>
+              </div>
+            )}
             <div className="flex items-center gap-2.5 mb-2.5">
               <span
                 className="w-9 border-t-2 border-gray-600 shrink-0"
@@ -476,6 +526,9 @@ export default function StuboviPlanView({
               {stubSizeMm}×{stubSizeMm}
             </div>
             <p className="mt-2 text-gray-600">STUB {stubSizeMm}x{stubSizeMm} mm</p>
+            {kalkani.length > 0 && stubTipKalkan && parseStubSizeMm(stubTipKalkan) !== stubSizeMm && (
+              <p className="mt-1 text-gray-600">KALKANSKI {parseStubSizeMm(stubTipKalkan)}x{parseStubSizeMm(stubTipKalkan)} mm</p>
+            )}
             {stubSizeRMm !== stubSizeMm && (
               <p className="mt-1 text-gray-600">UZ REŠETKE {stubSizeRMm}x{stubSizeRMm} mm</p>
             )}
@@ -488,6 +541,11 @@ export default function StuboviPlanView({
               <li>• Dimenzije su date po središnjim osama stubova.</li>
               <li>• Ukupna širina konstrukcije (spojne ivice) = {outerWidthCm} cm</li>
               <li>• Ukupna dužina konstrukcije (spojne ivice) = {outerLengthCm} cm</li>
+              {kalkani.map(({ osa, broj, naziv }) => (
+                <li key={`napomena-kalkan-${osa}`}>
+                  • Kalkanski stubovi, {naziv}: {broj} kom, razmak po širini {formatCm(centerWidthCm / (broj + 1))} cm
+                </li>
+              ))}
               {imaResetke && (
                 <li>
                   • Rešetkasti nosači ({resetkeStrane === 1 ? 'donja strana' : 'obe strane'}):{' '}

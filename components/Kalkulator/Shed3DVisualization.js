@@ -1,11 +1,10 @@
 'use client'
 
 import { useRef, useState, useCallback, useEffect } from 'react'
-import html2canvas from 'html2canvas'
 import * as THREE from 'three'
 import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { OrbitControls, Line, Html, Grid } from '@react-three/drei'
-import { getResetkaGeometrija } from '@/lib/kalkulacija'
+import { getResetkaGeometrija, getVisinaKrova, PAD_KROVA_STEPENI } from '@/lib/kalkulacija'
 
 // Paleta: grafit i čelik, rožnjače u prigušenoj crvenoj (boja brenda)
 const VIS_COLORS = {
@@ -17,11 +16,14 @@ const VIS_COLORS = {
   slab: '#d3d6da',        // beton
   background: '#eef1f5',  // pozadina scene
   dimension: '#475569',   // kotirne linije
+  letva: '#5f8f3e',       // zelena — letve za panel ili lim
   kosnik: '#0d9488',      // predlog: košnici (tirkizna)
   zatega: '#ea8a0c',      // predlog: zatege u krstu (ćilibar)
 }
 
-const BACKGROUND_GRADIENT = 'linear-gradient(180deg, #f8fafc 0%, #e4e8ee 100%)'
+const BACKGROUND_TOP = '#f8fafc'
+const BACKGROUND_BOTTOM = '#e4e8ee'
+const BACKGROUND_GRADIENT = `linear-gradient(180deg, ${BACKGROUND_TOP} 0%, ${BACKGROUND_BOTTOM} 100%)`
 
 const STEEL = { metalness: 0.35, roughness: 0.5 }
 
@@ -29,9 +31,6 @@ const SLAB_THICKNESS = 0.5 // 50 cm betonska ploča
 const ANKER_PLATE_SIZE = 0.2 // anker ploča 20×20 cm
 const SLAB_OVERHANG_BEYOND_ANKER = 0.1 // 10 cm iza spoljašnje ivice anker ploče
 const SLAB_EDGE_INSET = ANKER_PLATE_SIZE / 2 + SLAB_OVERHANG_BEYOND_ANKER
-
-const ROOF_PITCH_DEGREES_1_VODA = 8.5
-const ROOF_PITCH_DEGREES_2_VODE = 10
 
 // Pogledi: pravac kamere od centra hale (x = dužina, y = visina, z = širina)
 // fov: ugao kamere — ravni pogledi imaju mali ugao, pa izgledaju kao tehnički crtež
@@ -110,11 +109,11 @@ function RodFromTo({ from, to, radius = 0.018, color }) {
 }
 
 function getRoofGeometry(width, padKrova) {
-  const roofPitchDegrees = padKrova === 1 ? ROOF_PITCH_DEGREES_1_VODA : ROOF_PITCH_DEGREES_2_VODE
+  const roofPitchDegrees = PAD_KROVA_STEPENI[padKrova]
   const roofPitchAngle = (roofPitchDegrees * Math.PI) / 180
   const roofSlopeRatio = Math.tan(roofPitchAngle)
   const slopeRun = padKrova === 1 ? width : width / 2
-  const maxRoofHeight = slopeRun * roofSlopeRatio
+  const maxRoofHeight = getVisinaKrova(width, padKrova)
   const slopeLength = Math.sqrt(slopeRun ** 2 + maxRoofHeight ** 2)
 
   return { roofSlopeRatio, roofPitchAngle, maxRoofHeight, slopeRun, slopeLength }
@@ -454,16 +453,57 @@ function Ukrucenja({ data }) {
   )
 }
 
+// Letve po segmentima iz getLetveRaspored (t duž zida, y od ploče), profil na kant.
+// Duže strane: spolja preko stubova. Kalkani: između stubova, spoljnom ivicom u ravni sa njima.
+function Letve({ raspored, tip, length, width, poluStub }) {
+  if (!raspored) return null
+  const [dubina, visina] = parseProfileM(tip, [60, 40])
+  return (
+    <group>
+      {raspored.zidovi.flatMap((zid) =>
+        zid.segmenti.map((s, i) => {
+          const naPocetku = s.t1 < 1e-6
+          const naKraju = s.t2 > zid.duzina - 1e-6
+          const y = SLAB_THICKNESS + Math.max(visina / 2, s.y)
+          let pozicija
+          let dimenzije
+          if (zid.kalkan) {
+            const t1 = s.t1 + (naPocetku ? poluStub.pozadi : poluStub.kalkan)
+            const t2 = s.t2 - (naKraju ? poluStub.napred : poluStub.kalkan)
+            const x = length / 2 + poluStub.pozadi - dubina / 2
+            pozicija = [zid.id === 'kraj' ? x : -x, y, -width / 2 + (t1 + t2) / 2]
+            dimenzije = [dubina, visina, t2 - t1]
+          } else {
+            const lice = poluStub[zid.id]
+            const t1 = naPocetku ? s.t1 - lice : s.t1
+            const t2 = naKraju ? s.t2 + lice : s.t2
+            const z = width / 2 + lice + dubina / 2
+            pozicija = [-length / 2 + (t1 + t2) / 2, y, zid.id === 'napred' ? z : -z]
+            dimenzije = [t2 - t1, visina, dubina]
+          }
+          return (
+            <mesh key={`${zid.id}-${i}`} position={pozicija} castShadow receiveShadow>
+              <boxGeometry args={dimenzije} />
+              <SteelMaterial color={VIS_COLORS.letva} />
+            </mesh>
+          )
+        })
+      )}
+    </group>
+  )
+}
+
 function ShedStructure({
   length, width, height, padKrova, brojBindera, brojRoznjacaPoBinderu, binderProfili, stubTip, roznjacaTip,
   resetkeStrane = 0, resetkeOse = null, resetkaProfili = null, resetkaVisinaCm = 50, stubTipResetke = null,
-  ukrucenja = null,
+  ukrucenja = null, kalkanskihPocetak = 0, kalkanskihKraj = 0, stubTipKalkan = null, letve = null, letvaTip = null,
 }) {
   const { roofPitchAngle, maxRoofHeight } = getRoofGeometry(width, padKrova)
   const slabTopY = SLAB_THICKNESS
 
   const [stubSize] = parseProfileM(stubTip, [100, 100])
   const [stubSizeR] = parseProfileM(stubTipResetke || stubTip, [100, 100])
+  const [stubSizeK] = parseProfileM(stubTipKalkan || stubTip, [100, 100])
   const [purlinH, purlinW] = parseProfileM(roznjacaTip, [60, 40])
   const mainSize = binderProfili?.[0] ? parseFloat(binderProfili[0].tip.split('x')[0]) / 1000 : 0.08
 
@@ -523,6 +563,29 @@ function ShedStructure({
           <Resetka key={`resetka-${z}-${j}`} xFrom={x1} xTo={x2} z={z} yTop={slabTopY + height} profili={resetkaProfili} visinaCm={resetkaVisinaCm} />
         ))
       )}
+
+      {/* Kalkanski stubovi: do donje ivice donjeg pojasa bindera */}
+      {[[axisX[0], kalkanskihPocetak], [axisX[axisX.length - 1], kalkanskihKraj]].map(([x, broj], strana) =>
+        Array.from({ length: broj }, (_, k) => {
+          const visinaStuba = height - mainSize / 2
+          return (
+            <Post
+              key={`kalkan-${strana}-${k}`}
+              position={[x, slabTopY + visinaStuba / 2, -width / 2 + ((k + 1) * width) / (broj + 1)]}
+              height={visinaStuba}
+              size={stubSizeK}
+            />
+          )
+        })
+      )}
+
+      <Letve
+        raspored={letve}
+        tip={letvaTip}
+        length={length}
+        width={width}
+        poluStub={{ napred: velicinaStuba(width / 2) / 2, pozadi: velicinaStuba(-width / 2) / 2, kalkan: stubSizeK / 2 }}
+      />
 
       <Ukrucenja data={ukrucenja} />
 
@@ -698,12 +761,93 @@ const DIMENSION_LABEL_STYLE = {
   userSelect: 'none',
 }
 
+// Na malom prikazu (telefon) natpisi se smanjuju da ne prekriju halu
+function getLabelScale(viewWidth, viewHeight) {
+  return Math.min(1, Math.max(0.75, Math.min(viewWidth, viewHeight) / 480))
+}
+
+// Tačka u sceni → piksel na prikazu, tako da ceo natpis ostane unutar ivica
+function projectLabel(worldPosition, camera, size) {
+  const v = worldPosition.clone().project(camera)
+  const scale = getLabelScale(size.width, size.height)
+  const marginX = 42 * scale + 4
+  const marginY = 12 * scale + 4
+  const x = ((v.x + 1) / 2) * size.width
+  const y = ((1 - v.y) / 2) * size.height
+  return [
+    Math.min(size.width - marginX, Math.max(marginX, x)),
+    Math.min(size.height - marginY, Math.max(marginY, y)),
+  ]
+}
+
+const calculateLabelPosition = (el, camera, size) =>
+  projectLabel(new THREE.Vector3().setFromMatrixPosition(el.matrixWorld), camera, size)
+
 function DimensionLabel({ position, children, portal }) {
+  const size = useThree((s) => s.size)
+  const scale = getLabelScale(size.width, size.height)
   return (
-    <Html position={position} center zIndexRange={[20, 0]} portal={portal}>
-      <div style={DIMENSION_LABEL_STYLE}>{children}</div>
+    <Html position={position} center zIndexRange={[20, 0]} portal={portal} calculatePosition={calculateLabelPosition}>
+      <div style={{ ...DIMENSION_LABEL_STYLE, transform: `scale(${scale})` }}>{children}</div>
     </Html>
   )
+}
+
+function drawBox(ctx, x, y, w, h, radius, borderColor) {
+  ctx.beginPath()
+  ctx.moveTo(x + radius, y)
+  ctx.arcTo(x + w, y, x + w, y + h, radius)
+  ctx.arcTo(x + w, y + h, x, y + h, radius)
+  ctx.arcTo(x, y + h, x, y, radius)
+  ctx.arcTo(x, y, x + w, y, radius)
+  ctx.closePath()
+  ctx.save()
+  ctx.shadowColor = 'rgba(15,23,42,0.14)'
+  ctx.shadowBlur = 6
+  ctx.shadowOffsetY = 2
+  ctx.fillStyle = '#ffffff'
+  ctx.fill()
+  ctx.restore()
+  ctx.lineWidth = 1
+  ctx.strokeStyle = borderColor
+  ctx.stroke()
+}
+
+// Natpis kote na kopiranoj slici: tekst se centrira po stvarnoj visini slova
+function drawDimensionLabel(ctx, { x, y, text }, scale, fontFamily) {
+  ctx.font = `600 ${12 * scale}px ${fontFamily}`
+  const w = ctx.measureText(text).width + 18 * scale
+  const h = 24 * scale
+  drawBox(ctx, x - w / 2, y - h / 2, w, h, 6 * scale, '#cbd5e1')
+  ctx.fillStyle = '#0f172a'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillText(text, x, y + ctx.measureText('D').actualBoundingBoxAscent / 2)
+}
+
+// Tabla „Dimenzije hale“ u donjem desnom uglu kopirane slike
+function drawInfoBox(ctx, viewWidth, viewHeight, scale, fontFamily, { dimenzije, opis }) {
+  const rows = [
+    { text: 'DIMENZIJE HALE', font: `600 ${10 * scale}px ${fontFamily}`, color: '#64748b', y: 19 },
+    { text: dimenzije, font: `600 ${16 * scale}px ${fontFamily}`, color: '#0f172a', y: 39 },
+    { text: opis, font: `400 ${11 * scale}px ${fontFamily}`, color: '#64748b', y: 56 },
+  ]
+  const textWidth = Math.max(...rows.map((row) => {
+    ctx.font = row.font
+    return ctx.measureText(row.text).width
+  }))
+  const w = textWidth + 24 * scale
+  const h = 67 * scale
+  const x = viewWidth - w - 12
+  const y = viewHeight - h - 12
+  drawBox(ctx, x, y, w, h, 8 * scale, '#e2e8f0')
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  rows.forEach((row) => {
+    ctx.font = row.font
+    ctx.fillStyle = row.color
+    ctx.fillText(row.text, x + 12 * scale, y + row.y * scale)
+  })
 }
 
 function DimensionTick({ from, to }) {
@@ -711,7 +855,7 @@ function DimensionTick({ from, to }) {
 }
 
 // Kotirne linije: D (dužina), Š (širina), V (visina) — sa strane okrenute ka kameri
-function DimensionAnnotations({ length, width, height, slabTopY, portal, view }) {
+function DimensionAnnotations({ length, width, height, slabTopY, portal, view, labelsRef }) {
   const gap = getDimensionGap(length, width)
   const tick = 0.15
 
@@ -733,6 +877,15 @@ function DimensionAnnotations({ length, width, height, slabTopY, portal, view })
   const showS = view !== 'side'
   const showV = view !== 'top'
 
+  const labelD = { text: `D = ${length} m`, position: [(xMin + xMax) / 2, dY, dZ] }
+  const labelS = { text: `Š = ${width} m`, position: [sX, dY, (zMin + zMax) / 2] }
+  const labelV = { text: `V = ${height} m`, position: [vX, (yBase + yTop) / 2, vZ] }
+
+  // Iste kote se crtaju i na kopiranoj slici
+  useEffect(() => {
+    labelsRef.current = [showD && labelD, showS && labelS, showV && labelV].filter(Boolean)
+  })
+
   return (
     <group>
       {showD && (
@@ -740,7 +893,7 @@ function DimensionAnnotations({ length, width, height, slabTopY, portal, view })
           <DimensionTick from={[xMin, dY, dZ]} to={[xMax, dY, dZ]} />
           <DimensionTick from={[xMin, dY, dZ - tick]} to={[xMin, dY, dZ + tick]} />
           <DimensionTick from={[xMax, dY, dZ - tick]} to={[xMax, dY, dZ + tick]} />
-          <DimensionLabel position={[(xMin + xMax) / 2, dY, dZ]} portal={portal}>D = {length} m</DimensionLabel>
+          <DimensionLabel position={labelD.position} portal={portal}>{labelD.text}</DimensionLabel>
         </>
       )}
       {showS && (
@@ -748,7 +901,7 @@ function DimensionAnnotations({ length, width, height, slabTopY, portal, view })
           <DimensionTick from={[sX, dY, zMin]} to={[sX, dY, zMax]} />
           <DimensionTick from={[sX - tick, dY, zMin]} to={[sX + tick, dY, zMin]} />
           <DimensionTick from={[sX - tick, dY, zMax]} to={[sX + tick, dY, zMax]} />
-          <DimensionLabel position={[sX, dY, (zMin + zMax) / 2]} portal={portal}>Š = {width} m</DimensionLabel>
+          <DimensionLabel position={labelS.position} portal={portal}>{labelS.text}</DimensionLabel>
         </>
       )}
       {showV && (
@@ -756,7 +909,7 @@ function DimensionAnnotations({ length, width, height, slabTopY, portal, view })
           <DimensionTick from={[vX, yBase, vZ]} to={[vX, yTop, vZ]} />
           <DimensionTick from={[vX - tick, yBase, vZ - tick]} to={[vX + tick, yBase, vZ + tick]} />
           <DimensionTick from={[vX - tick, yTop, vZ - tick]} to={[vX + tick, yTop, vZ + tick]} />
-          <DimensionLabel position={[vX, (yBase + yTop) / 2, vZ]} portal={portal}>V = {height} m</DimensionLabel>
+          <DimensionLabel position={labelV.position} portal={portal}>{labelV.text}</DimensionLabel>
         </>
       )}
     </group>
@@ -812,17 +965,48 @@ function Ground({ length, width }) {
   )
 }
 
-// Registruje funkciju za snimanje trenutnog kadra scene
-function CaptureRegistrar({ onCaptureReady }) {
-  const { gl, scene, camera } = useThree()
+const CAPTURE_LONG_SIDE = 1600 // px; slika je oštra i kad se kopira sa telefona
+
+// Registruje funkciju koja od trenutnog kadra pravi gotovu sliku: pozadina, scena, kote i tabla sa dimenzijama
+function CaptureRegistrar({ onCaptureReady, labelsRef }) {
+  const { gl, scene, camera, size } = useThree()
 
   useEffect(() => {
-    if (!onCaptureReady) return
-    onCaptureReady(() => {
-      gl.render(scene, camera)
-      return gl.domElement?.toDataURL('image/png') || null
+    onCaptureReady((info, fontFamily) => {
+      const { width, height } = size
+      const ratio = Math.min(5, Math.max(2, CAPTURE_LONG_SIDE / Math.max(width, height)))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(width * ratio)
+      canvas.height = Math.round(height * ratio)
+      const ctx = canvas.getContext('2d')
+      ctx.scale(canvas.width / width, canvas.height / height)
+
+      const gradient = ctx.createLinearGradient(0, 0, 0, height)
+      gradient.addColorStop(0, BACKGROUND_TOP)
+      gradient.addColorStop(1, BACKGROUND_BOTTOM)
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, width, height)
+
+      const previousRatio = gl.getPixelRatio()
+      try {
+        gl.setPixelRatio(ratio)
+        gl.render(scene, camera)
+        ctx.drawImage(gl.domElement, 0, 0, width, height)
+      } finally {
+        gl.setPixelRatio(previousRatio)
+        gl.render(scene, camera)
+      }
+
+      const scale = getLabelScale(width, height)
+      labelsRef.current.forEach(({ text, position }) => {
+        const [x, y] = projectLabel(new THREE.Vector3(...position), camera, size)
+        drawDimensionLabel(ctx, { x, y, text }, scale, fontFamily)
+      })
+      drawInfoBox(ctx, width, height, scale, fontFamily, info)
+
+      return canvas.toDataURL('image/png')
     })
-  }, [gl, scene, camera, onCaptureReady])
+  }, [gl, scene, camera, size, onCaptureReady, labelsRef])
 
   return null
 }
@@ -853,11 +1037,17 @@ export default function Shed3DVisualization({
   resetkaProfili = null,
   resetkaVisinaCm = 50,
   stubTipResetke = null,
+  kalkanskihPocetak = 0,
+  kalkanskihKraj = 0,
+  stubTipKalkan = null,
+  letve = null, // rezultat getLetveRaspored
+  letvaTip = null,
   onCaptureReady,
 }) {
   const containerRef = useRef(null)
   const controlsRef = useRef(null)
   const captureFnRef = useRef(null)
+  const labelsRef = useRef([])
   const [copyFeedback, setCopyFeedback] = useState(false)
   const [isCopying, setIsCopying] = useState(false)
   const [view, setView] = useState('iso')
@@ -868,25 +1058,15 @@ export default function Shed3DVisualization({
     captureFnRef.current = fn
   }, [])
 
+  const dimenzijeTekst = `${length} × ${width} × ${height} m`
+  const opisTekst = `D × Š × V · ${padKrova === 1 ? 'jedna voda' : 'dve vode'}`
+
   const captureFullImage = useCallback(async () => {
-    captureFnRef.current?.()
-
-    if (!containerRef.current) return null
-
-    await new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(resolve))
-    })
-
-    const canvas = await html2canvas(containerRef.current, {
-      backgroundColor: VIS_COLORS.background,
-      scale: 2,
-      useCORS: true,
-      logging: false,
-      ignoreElements: (el) => el.hasAttribute('data-capture-ignore'),
-    })
-
-    return canvas.toDataURL('image/png')
-  }, [])
+    if (!captureFnRef.current || !containerRef.current) return null
+    await document.fonts?.ready
+    const { fontFamily } = getComputedStyle(containerRef.current)
+    return captureFnRef.current({ dimenzije: dimenzijeTekst, opis: opisTekst }, fontFamily)
+  }, [dimenzijeTekst, opisTekst])
 
   useEffect(() => {
     if (!onCaptureReady) return
@@ -994,7 +1174,7 @@ export default function Shed3DVisualization({
             gl.setClearColor(0x000000, 0)
           }}
         >
-          <CaptureRegistrar onCaptureReady={registerCapture} />
+          <CaptureRegistrar onCaptureReady={registerCapture} labelsRef={labelsRef} />
           <Lights length={length} width={width} height={height} />
           <Ground length={length} width={width} />
 
@@ -1026,6 +1206,11 @@ export default function Shed3DVisualization({
             resetkaVisinaCm={resetkaVisinaCm}
             stubTipResetke={stubTipResetke}
             ukrucenja={ukrucenja}
+            kalkanskihPocetak={kalkanskihPocetak}
+            kalkanskihKraj={kalkanskihKraj}
+            stubTipKalkan={stubTipKalkan}
+            letve={letve}
+            letvaTip={letvaTip}
           />
 
           <DimensionAnnotations
@@ -1035,12 +1220,12 @@ export default function Shed3DVisualization({
             slabTopY={SLAB_THICKNESS}
             portal={containerRef}
             view={view}
+            labelsRef={labelsRef}
           />
         </Canvas>
 
         {/* Legenda — ne ulazi u kopiranu sliku */}
         <div
-          data-capture-ignore
           className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-[11px] text-slate-700 shadow-sm"
         >
           <LegendItem color={VIS_COLORS.post}>Stubovi {brojStubova}</LegendItem>
@@ -1048,6 +1233,12 @@ export default function Shed3DVisualization({
           <LegendItem color={VIS_COLORS.purlin}>Rožnjače {brojRoznjacaPoBinderu}/b · {ukupanBrojRoznjaca} m</LegendItem>
           {imaResetke && (
             <LegendItem color={VIS_COLORS.binderCross}>Rešetke {(resetkeOse.length - 1) * resetkeStrane}</LegendItem>
+          )}
+          {kalkanskihPocetak + kalkanskihKraj > 0 && (
+            <LegendItem color={VIS_COLORS.post}>Kalkanski {kalkanskihPocetak + kalkanskihKraj}</LegendItem>
+          )}
+          {letve?.ukupnoMetara > 0 && (
+            <LegendItem color={VIS_COLORS.letva}>Letve {letve.ukupnoMetara} m</LegendItem>
           )}
           {ukrucenja && (
             <>
@@ -1058,17 +1249,17 @@ export default function Shed3DVisualization({
         </div>
 
         {/* Uputstvo — ne ulazi u kopiranu sliku */}
-        <p data-capture-ignore className="pointer-events-none absolute bottom-3 left-3 z-10 hidden text-[11px] text-slate-500 sm:block">
+        <p className="pointer-events-none absolute bottom-3 left-3 z-10 hidden text-[11px] text-slate-500 sm:block">
           Prevuci za rotaciju · točkić za zum · desni klik za pomeranje
         </p>
 
-        {/* Dimenzije hale — ulaze u kopiranu sliku (bez flex/blur zbog html2canvas) */}
+        {/* Dimenzije hale — na kopiranoj slici ih crta drawInfoBox */}
         <div className="absolute bottom-3 right-3 z-10 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Dimenzije hale</p>
           <p className="text-sm font-semibold tabular-nums text-slate-900 sm:text-base">
-            {length} × {width} × {height} m
+            {dimenzijeTekst}
           </p>
-          <p className="text-[11px] text-slate-500">D × Š × V · {padKrova === 1 ? 'jedna voda' : 'dve vode'}</p>
+          <p className="text-[11px] text-slate-500">{opisTekst}</p>
         </div>
       </div>
 
