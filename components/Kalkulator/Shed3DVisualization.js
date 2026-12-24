@@ -966,6 +966,37 @@ function drawInfoBox(ctx, viewWidth, viewHeight, scale, fontFamily, { dimenzije,
   })
 }
 
+// Logo bez pozadine za kopiranu sliku; ako se ne učita, slika se pravi bez njega
+const LOGO_SRC = '/hale/logo-providan.png'
+let logoSlika = null
+function ucitajLogo() {
+  if (!logoSlika) {
+    logoSlika = new Promise((resolve) => {
+      const img = new Image()
+      img.onload = () => resolve(img)
+      img.onerror = () => { logoSlika = null; resolve(null) }
+      img.src = LOGO_SRC
+    })
+  }
+  return logoSlika
+}
+
+// Bled logo preko sredine (vodeni žig) i mali u gornjem levom uglu
+function drawLogo(ctx, logo, width, height) {
+  const siroka = width > height
+  const odnos = logo.naturalHeight / logo.naturalWidth
+  const zig = width * (siroka ? 0.42 : 0.62)
+  ctx.save()
+  ctx.imageSmoothingQuality = 'high'
+  ctx.globalAlpha = 0.11
+  ctx.drawImage(logo, (width - zig) / 2, (height - zig * odnos) / 2, zig, zig * odnos)
+  ctx.globalAlpha = 1
+  const mali = siroka ? Math.min(width * 0.125, height * 0.2) : width * 0.22
+  const ivica = Math.min(width, height) * 0.03
+  ctx.drawImage(logo, ivica, ivica, mali, mali * odnos)
+  ctx.restore()
+}
+
 function DimensionTick({ from, to }) {
   return <Line points={[from, to]} color={VIS_COLORS.dimension} lineWidth={1.5} />
 }
@@ -1088,7 +1119,7 @@ function CaptureRegistrar({ onCaptureReady, labelsRef }) {
   const { gl, scene, camera, size } = useThree()
 
   useEffect(() => {
-    onCaptureReady((info, fontFamily) => {
+    onCaptureReady((info, fontFamily, logo) => {
       const { width, height } = size
       const ratio = Math.min(5, Math.max(2, CAPTURE_LONG_SIDE / Math.max(width, height)))
       const canvas = document.createElement('canvas')
@@ -1112,6 +1143,8 @@ function CaptureRegistrar({ onCaptureReady, labelsRef }) {
         gl.setPixelRatio(previousRatio)
         gl.render(scene, camera)
       }
+
+      if (logo) drawLogo(ctx, logo, width, height)
 
       const scale = getLabelScale(width, height)
       labelsRef.current.forEach(({ text, position }) => {
@@ -1216,9 +1249,13 @@ export default function Shed3DVisualization({
   const captureFullImage = useCallback(async () => {
     if (!captureFnRef.current || !containerRef.current) return null
     await document.fonts?.ready
+    const logo = await ucitajLogo()
+    if (!captureFnRef.current || !containerRef.current) return null
     const { fontFamily } = getComputedStyle(containerRef.current)
-    return captureFnRef.current({ dimenzije: dimenzijeTekst, opis: opisSlikeRef.current || opisTekst }, fontFamily)
+    return captureFnRef.current({ dimenzije: dimenzijeTekst, opis: opisSlikeRef.current || opisTekst }, fontFamily, logo)
   }, [dimenzijeTekst, opisTekst])
+
+  useEffect(() => { ucitajLogo() }, []) // unapred, da kopiranje bude odmah
 
   useEffect(() => {
     if (!onCaptureReady) return
