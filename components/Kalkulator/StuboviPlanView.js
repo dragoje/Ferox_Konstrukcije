@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import html2canvas from 'html2canvas'
+import { getResetkeDelovi, getSirinaIzmedjuZidova, prepustPojasa, uvlacenjeStubova } from '@/lib/kalkulacija'
 
 /**
  * Ptičiji (plan) prikaz pozicija stubova po središnjim osama.
@@ -18,6 +19,7 @@ export default function StuboviPlanView({
   kalkanskihPocetak = 0,
   kalkanskihKraj = 0,
   stubTipKalkan = null,
+  streha = null,
 }) {
   const captureRef = useRef(null)
   const [isCopying, setIsCopying] = useState(false)
@@ -33,7 +35,9 @@ export default function StuboviPlanView({
   const outerLengthCm = Math.round(length * 100)
   const outerWidthCm = Math.round(width * 100)
   const centerLengthCm = Math.max(0, outerLengthCm - (saResetkama && resetkeStrane >= 2 ? stubSizeRMm / 10 : stubSizeCm))
-  const centerWidthCm = Math.max(0, outerWidthCm - stubRedCm(0) / 2 - stubRedCm(1) / 2)
+  // Uvučeni stubovi (streha): ose su bliže, krov ostaje iste širine
+  const izmedjuStubovaCm = Math.round(getSirinaIzmedjuZidova(width, streha) * 100)
+  const centerWidthCm = Math.max(0, izmedjuStubovaCm - stubRedCm(0) / 2 - stubRedCm(1) / 2)
 
   const axes = Math.max(2, brojBindera || 2)
   const spanCm = axes > 1 ? centerLengthCm / (axes - 1) : centerLengthCm
@@ -56,7 +60,7 @@ export default function StuboviPlanView({
   const imaResetke = resetkeStrane > 0 && Array.isArray(resetkeOse) && resetkeOse.length > 1
   const resetkeRedovi = !imaResetke ? [] : resetkeStrane >= 2 ? [0, 1] : [1]
   const imaStub = (i, ri) => !resetkeRedovi.includes(ri) || resetkeOse.includes(i)
-  const resetkeSegmenti = imaResetke ? resetkeOse.slice(1).map((b, j) => ({ a: resetkeOse[j], b })) : []
+  const resetkeSegmenti = imaResetke ? getResetkeDelovi(resetkeOse) : []
 
   // Kalkanski stubovi: ravnomerno između ugaonih, na prvoj i/ili poslednjoj osi
   const kalkani = [
@@ -540,6 +544,17 @@ export default function StuboviPlanView({
               <li>• Sve mere su u centimetrima (cm).</li>
               <li>• Dimenzije su date po središnjim osama stubova.</li>
               <li>• Ukupna širina konstrukcije (spojne ivice) = {outerWidthCm} cm</li>
+              {[['napred', 'donji red'], ['pozadi', 'gornji red']].map(([strana, red]) => {
+                const uvuceno = uvlacenjeStubova(streha, strana)
+                const prepust = prepustPojasa(streha, strana)
+                if (!uvuceno && !prepust) return null
+                return (
+                  <li key={`streha-${strana}`}>
+                    • Streha, {red}: {uvuceno ? `spoljna strana stubova uvučena ${formatCm(uvuceno * 100)} cm od ivice krova` : `krov prelazi stubove ${formatCm(prepust * 100)} cm`}
+                  </li>
+                )
+              })}
+              {izmedjuStubovaCm !== outerWidthCm && <li>• Širina po spoljnim stranama stubova = {izmedjuStubovaCm} cm</li>}
               <li>• Ukupna dužina konstrukcije (spojne ivice) = {outerLengthCm} cm</li>
               {kalkani.map(({ osa, broj, naziv }) => (
                 <li key={`napomena-kalkan-${osa}`}>

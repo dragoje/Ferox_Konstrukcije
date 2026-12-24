@@ -1,0 +1,134 @@
+// Pokretanje: npm test. Proverava statički proračun prema formulama, tablicama i nezavisnom programu (PyNite).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { resiModel, E } from '../lib/statika/mke.js'
+import { presekKutije } from '../lib/statika/preseci.js'
+import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, FY } from '../lib/statika/provera.js'
+import { udarniPritisak, skIzNadmorskeVisine } from '../lib/statika/opterecenja.js'
+import { izracunajStatiku } from '../lib/statika/index.js'
+import { presekZatege } from '../lib/statika/model.js'
+import { STUBOVI_PO_DUZINI, BINDERI_PO_SIRINI, RESETKE } from '../data/konstrukcijaData.js'
+import {
+  getLetveRaspored, getZategeRaspored, getResetkeRaspored, getResetkeDelovi, getStubLengthFromShedHeight, getSuggestedBrojBindera,
+  getSuggestedStubIndex, getSuggestedStubKalkanIndex, getSuggestedTipRoznjace, getWidthCategory,
+} from '../lib/kalkulacija.js'
+
+const blizu = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol * Math.max(1e-12, Math.abs(b)), `${a} ≠ ${b}`)
+const F6 = [true, true, true, true, true, true]
+const S = { A: 1.4e-3, I1: 2.1e-6, I2: 1.1e-6, J: 3e-6, visina: [0, 1, 0] }
+
+function hala({ length, width, height, pad = 2, rs = 0, rucneOse = null, kal = 0, streha = null, zatege = false, letve = false, izmene = {}, ...ostalo }) {
+  const stubovi = STUBOVI_PO_DUZINI[getStubLengthFromShedHeight(height)]
+  const i = getSuggestedStubIndex(stubovi)
+  const binder = BINDERI_PO_SIRINI[getWidthCategory(width)][0]
+  const n = getSuggestedBrojBindera(length)
+  const osnova = {
+    length, width, height, padKrova: pad, brojBindera: n, resetkeStrane: rs, resetkeOse: rs ? getResetkeRaspored(n, length, null, rucneOse).oseStubova : null,
+    kalkanskihPocetak: kal, kalkanskihKraj: kal, streha,
+  }
+  return {
+    ...osnova, brojRoznjaca: binder.roznjace[pad], binderProfili: binder.profili, stub: stubovi[i], stubR: stubovi[Math.min(i + 1, stubovi.length - 1)],
+    stubK: kal ? stubovi[getSuggestedStubKalkanIndex(stubovi, height, width / (kal + 1))] : null, roznjacaTip: getSuggestedTipRoznjace(length / (n - 1)),
+    resetkaProfili: RESETKE[0].profili, resetkaVisinaCm: 50,
+    zatege: zatege ? getZategeRaspored({ ...osnova, resetkaVisinaM: 0.5 }) : null,
+    letve: letve ? getLetveRaspored({ ...osnova, brojRedova: 3, izmene }) : null, ...ostalo,
+  }
+}
+
+test('konzola i prosta greda prema formulama', () => {
+  const konzola = resiModel({
+    cvorovi: [{ x: 0, y: 0, z: 0, oslonac: F6 }, { x: 3, y: 0, z: 0 }], stapovi: [{ i: 0, j: 1, ...S }],
+    slucajevi: [{ cvorne: [[1, [0, -2, 0, 0, 0, 0]]] }, { linijske: [[0, [0, -1.5, 0]]] }],
+  })
+  blizu(konzola.pomeranja[0][7], (-2 * 27) / (3 * E * S.I1))
+  blizu(konzola.pomeranja[1][7], (-1.5 * 81) / (8 * E * S.I1))
+  blizu(Math.abs(konzola.sile[1][0][5]), 6.75)
+  const greda = resiModel({
+    cvorovi: [{ x: 0, y: 0, z: 0, oslonac: F6 }, { x: 2, y: 0, z: 0 }, { x: 4, y: 0, z: 0, oslonac: F6 }],
+    stapovi: [{ i: 0, j: 1, ...S, zglob: { i: [true, true] } }, { i: 1, j: 2, ...S, zglob: { j: [true, true] } }],
+    slucajevi: [{ linijske: [[0, [0, -3, 0]], [1, [0, -3, 0]]] }],
+  })
+  blizu(greda.pomeranja[0][7], (-5 * 3 * 256) / (384 * E * S.I1))
+  blizu(Math.abs(greda.sile[0][0][11]), 6)
+})
+
+test('mehanizam se odbija', () => {
+  assert.throws(() => resiModel({
+    cvorovi: [{ x: 0, y: 0, z: 0, oslonac: F6 }, { x: 2, y: 0, z: 0 }], stapovi: [{ i: 0, j: 1, ...S, zglob: { i: [true, false] } }],
+    slucajevi: [{ cvorne: [[1, [0, -1, 0, 0, 0, 0]]] }],
+  }))
+})
+
+test('preseci prema tablicama EN 10219-2', () => {
+  const p = presekKutije('100x100', '4')
+  blizu(p.A * 1e4, 14.9, 0.005); blizu(p.I1 * 1e8, 226, 0.005); blizu(p.Wel1 * 1e6, 45.3, 0.005); blizu(p.Wpl1 * 1e6, 53.3, 0.005)
+  const q = presekKutije('80x40', '3')
+  blizu(q.A * 1e4, 6.61, 0.005); blizu(q.I1 * 1e8, 52.3, 0.005); blizu(q.I2 * 1e8, 17.6, 0.005)
+})
+
+test('izvijanje, kriva c, i opterećenja', () => {
+  blizu(redukcijaIzvijanja(1), 0.54, 0.002); blizu(redukcijaIzvijanja(1.5), 0.315, 0.003); blizu(redukcijaIzvijanja(2), 0.196, 0.003)
+  const p = presekKutije('100x100', '4')
+  blizu(iskoriscenost(p, p.A * FY, 0, 0, 1, 1), 1)
+  blizu(iskoriscenost(p, 0, p.Wpl1 * FY, 0, 1, 1), 1)
+  blizu(udarniPritisak(23, 5), 0.638, 0.002)
+  assert.equal(skIzNadmorskeVisine(200), 1)
+})
+
+test('bočno izvijanje: Ojler i greda na elastičnoj podlozi', () => {
+  const [n, L, EI, beta] = [21, 6, 100, 400]
+  const x = Array.from({ length: n }, (_, i) => (i * L) / (n - 1))
+  const drzi = x.map((_, i) => i === 0 || i === n - 1)
+  const N = Array(n - 1).fill(1)
+  blizu(bocnoIzvijanje(x, [{ N, EI, drzi }]), (Math.PI ** 2 * EI) / L ** 2, 1e-4)
+  const talasi = [1, 2, 3, 4, 5].map((m) => ((m * Math.PI) / L) ** 2 * EI + beta / ((m * Math.PI) / L) ** 2)
+  blizu(bocnoIzvijanje(x, [{ N, EI, drzi, opruga: x.map(() => (beta * L) / (n - 1)) }]), Math.min(...talasi), 1e-3)
+})
+
+const HALE = [
+  { length: 20, width: 10, height: 4 },
+  { length: 12, width: 6, height: 3, pad: 1, kal: 1, letve: true, zatege: true },
+  { length: 24, width: 12, height: 4.5, pad: 1, rs: 1, kal: 2, letve: true, zatege: true, vb: 27, sk: 2 },
+  { length: 16, width: 10, height: 4, streha: { tip: 'uvuceni', napred: 2, pozadi: 0 }, letve: true, izmene: { 'napred:4:1': false } },
+  { length: 16, width: 8, height: 4, streha: { tip: 'pojas', napred: 1, pozadi: 0.5 }, rs: 2, zatege: true },
+]
+
+test('samoprovera prolazi na različitim halama', () => {
+  for (const h of HALE) {
+    const r = izracunajStatiku(hala(h))
+    assert.ok(r.kontrole.ok, JSON.stringify(r.kontrole.stavke.filter((s) => !s.ok)))
+    assert.ok(Number.isFinite(r.najgori.sneg.u))
+  }
+})
+
+test('granični sneg daje tačno 100 %, a više snega nikad manju iskorišćenost', () => {
+  const r = izracunajStatiku(hala(HALE[0]))
+  const max = (f) => Math.max(...r.provera.proveri(['G', 'S'], f).u)
+  blizu(max(r.granicni / r.model.sk), 1, 0.01)
+  let preth = 0
+  for (const f of [0, 0.5, 1, 1.5, 2]) { const u = max(f); assert.ok(u >= preth); preth = u }
+})
+
+test('mešana strana: obično polje i rešetka', () => {
+  const r = getResetkeRaspored(4, 12, null, [0, 1, 3])
+  assert.deepEqual(r.duzine, [8])
+  assert.deepEqual(getResetkeDelovi(r.oseStubova), [{ a: 1, b: 3 }])
+  // Izbor koji ne odgovara broju bindera ili nema nijednu rešetku ne važi
+  assert.deepEqual(getResetkeRaspored(5, 16, null, [0, 1, 3]).oseStubova, getResetkeRaspored(5, 16).oseStubova)
+  assert.deepEqual(getResetkeRaspored(4, 12, null, [0, 1, 2, 3]).oseStubova, [0, 3])
+  for (const rs of [1, 2]) for (const pad of [1, 2]) {
+    const rez = izracunajStatiku(hala({ length: 12, width: 6, height: 3, pad, rs, rucneOse: [0, 1, 3], zatege: true, letve: true }))
+    assert.ok(rez.kontrole.ok)
+    assert.equal(rez.model.resetke.length, rs)
+  }
+})
+
+test('zatege: Ø16 po navoju, cev 40x40x2.8 po punom preseku', () => {
+  blizu(presekZatege('fi16').NRd, 40.7, 0.002) // tablična nosivost M16 klase S235 na zatezanje
+  blizu(presekZatege('cev40').NRd, presekKutije('40x40', '2.8mm').A * 235e3)
+  const h = { length: 20, width: 10, height: 4, zatege: true, letve: true }
+  const [sipka, cev] = ['fi16', 'cev40'].map((zategaTip) => izracunajStatiku(hala({ ...h, zategaTip })))
+  assert.ok(sipka.kontrole.ok && cev.kontrole.ok)
+  const u = (r) => r.tabela.find((t) => t.grupa === 'zatega').vetar.u
+  assert.ok(u(cev) < u(sipka))
+})

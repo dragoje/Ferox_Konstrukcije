@@ -153,7 +153,7 @@ export function DodatneOpcije({ title, aktivno = [], children }) {
               <span key={tekst} className="rounded bg-gray-900 px-1.5 py-0.5 text-xs font-medium text-white">{tekst}</span>
             ))
           ) : (
-            <span className="text-xs text-gray-500">rešetke, kalkanski stubovi, letve za panel ili lim</span>
+            <span className="text-xs text-gray-500">rešetke, streha, kalkanski stubovi, letve, zatege</span>
           )}
         </span>
         <ChevronIcon className="h-4 w-4 shrink-0 text-gray-500 transition-transform group-open:rotate-180" />

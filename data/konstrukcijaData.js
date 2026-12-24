@@ -37,6 +37,10 @@
  *   cena = metara × kg/m (masa iz ROZNJACE) × cena letvi po kg (podrazumevano 1,45 €/kg: samo čišćenje i farbanje)
  *   Ulaze u cenu hale samo kad je čekirano "Dodaj letve u cenu"; inače se samo ispisuje količina.
  *
+ * STREHA
+ *   uvučeni stubovi: cena konstrukcije ista, binder ostaje pune širine
+ *   produžen gornji pojas: masa bindera + dužina po nagibu × kg/m glavnog profila, i rožnjača na kraju svakog prepusta (preko 1,1 m još jedna)
+ *
  * Unosi označeni sa "// novo" dodati su u decembru 2026. po ovim formulama: proverite ih.
  * Nova veličina stuba (npr. 160x160) traži i cenu ploče i cene ankera (ANKER_PLOCA_CENA, ANKER_SRAFO_CENA).
  */

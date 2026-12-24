@@ -6,6 +6,7 @@ import jsPDF from 'jspdf'
 import Shed3DVisualization from './Shed3DVisualization'
 import StuboviPlanView from './StuboviPlanView'
 import PoljaZidova from './PoljaZidova'
+import RasporedResetki from './RasporedResetki'
 import { Card, Field, OptionButtons, Stepper, SuggestedLegend, Collapsible, DodatneOpcije, CopyIcon, CheckIcon, DownloadIcon, PlusIcon } from './ui'
 import {
   STUBOVI_PO_DUZINI,
@@ -27,15 +28,21 @@ import {
   getSuggestedBrojBindera,
   getResetkeOpcije,
   getResetkeRaspored,
+  getRucniRaspored,
   getSuggestedStubUzResetkeIndex,
   getSuggestedBrojKalkanskih,
   getSuggestedStubKalkanIndex,
   getLetveRaspored,
+  getZategeRaspored,
+  TIPOVI_ZATEGA,
   getSuggestedBrojRedova,
   getSuggestedTipLetve,
   OBLOGE,
   MAX_RASPON_LETVE,
   ODMAK_LETVI,
+  STREHA,
+  getSirinaIzmedjuZidova,
+  izdrziPrepust,
 } from '@/lib/kalkulacija'
 import { addProjekat } from '@/lib/projektiStorage'
 
@@ -135,11 +142,11 @@ const opisResetki = (duzine, strane) => {
 // Otvorena polja za ponudu: "prednja strana polje 2 i 3, kalkan na kraju cela strana"
 const opisOtvorenihPolja = (zidovi) =>
   zidovi
-    .filter((z) => z.brojZatvorenih < z.polja.length)
+    .filter((z) => z.brojIzabranih < z.polja.length)
     .map((z) => {
       const naziv = z.naziv.toLowerCase()
-      if (z.brojZatvorenih === 0) return `${naziv} (cela)`.replace('kalkan na početku (cela)', 'kalkan na početku (ceo)').replace('kalkan na kraju (cela)', 'kalkan na kraju (ceo)')
-      const brojevi = z.polja.map((p, i) => (p.zatvoreno ? null : i + 1)).filter(Boolean)
+      if (z.brojIzabranih === 0) return `${naziv} (cela)`.replace('kalkan na početku (cela)', 'kalkan na početku (ceo)').replace('kalkan na kraju (cela)', 'kalkan na kraju (ceo)')
+      const brojevi = z.polja.map((p, i) => (p.izabrano ? null : i + 1)).filter(Boolean)
       return `${naziv} (polje ${brojevi.join(', ')})`
     })
     .join(', ')
@@ -199,6 +206,7 @@ export default function Kalkulator() {
   const [ukljuciOtpad, setUkljuciOtpad] = useState(true) // otpad stubova 4,5 i 5 m po nabavnoj ceni
   const [resetkeStrane, setResetkeStrane] = useState(0) // 0 = bez rešetki, 1 ili 2 duže strane
   const [brojResetkiPoStrani, setBrojResetkiPoStrani] = useState(null) // null = najkraće rešetke
+  const [resetkeRucneOse, setResetkeRucneOse] = useState(null) // ručno: ose na kojima stoji stub; null = jednake rešetke
   const [resetkaVisina, setResetkaVisina] = useState(RESETKA_VISINA.podrazumevana) // cm
   const [resetkaNivo, setResetkaNivo] = useState(0)
   const [stubUzResetkeIndex, setStubUzResetkeIndex] = useState(null) // null = predlog (jedan jači od glavnog)
@@ -215,6 +223,13 @@ export default function Kalkulator() {
   const [izmenePolja, setIzmenePolja] = useState({}) // ključ polja → zatvoreno (true/false)
 
   const [letveUCeni, setLetveUCeni] = useState(false)
+
+  const [strehaStrane, setStrehaStrane] = useState('bez') // 'bez' | 'napred' | 'pozadi' | 'obe'
+  const [strehaTip, setStrehaTip] = useState('uvuceni') // 'uvuceni' | 'pojas'
+  const [strehaCm, setStrehaCm] = useState({ uvuceni: STREHA.uvuceni.podrazumevana, pojas: STREHA.pojas.podrazumevana })
+  const [imaZatege, setImaZatege] = useState(false)
+  const [zategaTip, setZategaTip] = useState('fi16') // ključ iz TIPOVI_ZATEGA
+  const [izmeneZatega, setIzmeneZatega] = useState({}) // ključ polja → X (true/false)
 
   const promeniOblogu = (nova) => {
     if (nova === 'bez') setLetveUCeni(false)
@@ -309,12 +324,26 @@ export default function Kalkulator() {
   const stubUzResetke = dostupniStubovi[stubUzResetkeIdx] || selectedStub
   const ankerSrafDataUzResetke = stubUzResetke ? ANKER_SRAFO_CENA.find((item) => item.tip === stubUzResetke.tip) || null : null
 
+  // --- Streha: uvučeni stubovi ili produžen gornji pojas ---
+  const imaStrehu = strehaStrane !== 'bez'
+  const strehaMax = strehaTip === 'uvuceni' ? Math.floor((width * 100) / 3 / 10) * 10 : STREHA.pojas.max
+  const strehaDuzina = Math.min(strehaCm[strehaTip], strehaMax) / 100
+  const streha = imaStrehu
+    ? { tip: strehaTip, napred: strehaStrane === 'pozadi' ? 0 : strehaDuzina, pozadi: strehaStrane === 'napred' ? 0 : strehaDuzina }
+    : null
+  const sirinaZidova = getSirinaIzmedjuZidova(width, streha)
+  const strehaGde = { napred: 'sa prednje strane', pozadi: 'sa zadnje strane', obe: 'sa obe duže strane' }[strehaStrane]
+  const strehaM = String(strehaDuzina).replace('.', ',')
+  const pojasBindera = dostupniBinderi[0]
+  const prepustPredugacak = imaStrehu && strehaTip === 'pojas' && pojasBindera
+    && !izdrziPrepust(pojasBindera.tip, pojasBindera.debljina, strehaDuzina, razmakIzmedjuStubova)
+
   // --- Kalkanski stubovi: između ugaonih stubova na početku i/ili kraju hale ---
-  const suggestedBrojKalkanskih = getSuggestedBrojKalkanskih(width)
+  const suggestedBrojKalkanskih = getSuggestedBrojKalkanskih(sirinaZidova)
   const kalkanskihPoStrani = brojKalkanskihPoStrani ?? suggestedBrojKalkanskih
   const kalkanskihPocetak = kalkani === 'pocetak' || kalkani === 'oba' ? kalkanskihPoStrani : 0
   const kalkanskihKraj = kalkani === 'kraj' || kalkani === 'oba' ? kalkanskihPoStrani : 0
-  const razmakKalkanskih = width / (kalkanskihPoStrani + 1)
+  const razmakKalkanskih = sirinaZidova / (kalkanskihPoStrani + 1)
   const suggestedStubKalkanIndex = getSuggestedStubKalkanIndex(dostupniStubovi, height, razmakKalkanskih)
   const stubKalkanIdx = Math.min(stubKalkanIndex ?? suggestedStubKalkanIndex, Math.max(0, dostupniStubovi.length - 1))
   const stubKalkan = dostupniStubovi[stubKalkanIdx] || null
@@ -324,7 +353,7 @@ export default function Kalkulator() {
   const imaLetve = obloga !== 'bez'
   const suggestedBrojRedova = imaLetve ? getSuggestedBrojRedova(height, obloga) : 0
   const brojRedova = brojRedovaLetvi ?? suggestedBrojRedova
-  const resetkeRaspored = resetkeStrane > 0 ? getResetkeRaspored(finalBrojBindera, length, brojResetkiPoStrani) : null
+  const resetkeRaspored = resetkeStrane > 0 ? getResetkeRaspored(finalBrojBindera, length, brojResetkiPoStrani, resetkeRucneOse) : null
   const letve = imaLetve
     ? getLetveRaspored({
         length,
@@ -339,6 +368,7 @@ export default function Kalkulator() {
         resetkeOse: resetkeRaspored?.oseStubova,
         kalkanskihPocetak,
         kalkanskihKraj,
+        streha,
         izmene: izmenePolja,
       })
     : null
@@ -354,6 +384,34 @@ export default function Kalkulator() {
     setKalkani(pocetak && kraj ? 'oba' : pocetak ? 'pocetak' : 'kraj')
     setBrojKalkanskihPoStrani(null)
   }
+
+  // --- Zatege u krst: samo prikaz i količina, nisu u ceni ---
+  const zatege = imaZatege
+    ? getZategeRaspored({
+        length,
+        width,
+        height,
+        padKrova,
+        brojBindera: finalBrojBindera,
+        resetkeStrane: resetkeRaspored?.broj > 0 ? resetkeStrane : 0,
+        resetkeOse: resetkeRaspored?.oseStubova,
+        resetkaVisinaM: resetkaVisina / 100,
+        kalkanskihPocetak,
+        kalkanskihKraj,
+        streha,
+        izmene: izmeneZatega,
+      })
+    : null
+  const zatega = TIPOVI_ZATEGA[zategaTip]
+  const zategeKg = zatege ? zatege.ukupnoMetara * zatega.kgPoM : 0
+  // Polja koja su kod letvi ostavljena otvorena (vrata), a u njih je stavljen X
+  const zategePrekoVrata = zatege && letve
+    ? zatege.zidovi.flatMap((zid, z) =>
+        letve.zidovi[z].brojIzabranih === 0
+          ? []
+          : zid.polja.flatMap((polje, i) => (polje.izabrano && !letve.zidovi[z].polja[i].izabrano ? [`${zid.naziv.toLowerCase()}, polje ${i + 1}`] : []))
+      )
+    : []
 
   const calculations = izracunajKonstrukciju({
     length,
@@ -373,6 +431,7 @@ export default function Kalkulator() {
     resetka: RESETKE[resetkaNivo],
     resetkeStrane,
     brojResetkiPoStrani,
+    resetkeRucneOse,
     resetkaVisinaCm: resetkaVisina,
     stubUzResetke,
     ankerPlocaCenaUzResetke: stubUzResetke ? ANKER_PLOCA_CENA[stubUzResetke.tip] || 0 : 0,
@@ -385,6 +444,7 @@ export default function Kalkulator() {
     letveMetara: letve?.ukupnoMetara || 0,
     cenaLetviPoKg,
     letveUCeni,
+    streha,
   })
   const imaKalkanske = calculations.brojKalkanskih > 0
   const imaLetvi = calculations.letveMetara > 0
@@ -493,7 +553,7 @@ export default function Kalkulator() {
     if (binderData) {
       doc.text(`Tip: ${binderData.nosivost} nosivost`, 20, yPos)
       yPos += 5
-      doc.text(`Masa bindera: ${binderData.masa}kg`, 20, yPos)
+      doc.text(`Masa bindera: ${calculations.tezinaBindera}kg`, 20, yPos)
       doc.text(`Broj bindera: ${calculations.brojBindera}`, 20, yPos + 5)
       doc.text(`Broj roznjaca po binderu: ${calculations.brojRoznjacaPoBinderu} kom`, 20, yPos + 10)
       doc.text(`Ukupna težina bindera: ${calculations.ukupnaTezinaBindera.toFixed(2)}kg`, 20, yPos + 15)
@@ -555,6 +615,12 @@ export default function Kalkulator() {
       redovi.forEach((red, i) => doc.text(red, 20, yPos + i * 5))
       yPos += redovi.length * 5 + 5
     }
+    if (imaStrehu) {
+      pdfOdeljak('Streha', [
+        `${strehaTip === 'uvuceni' ? 'Uvuceni stubovi' : 'Produzen gornji pojas'}: ${strehaM} m, ${strehaGde}`,
+        strehaTip === 'uvuceni' ? `Sirina izmedju stubova (spolja): ${formatM(sirinaZidova)} m` : `Dodatnih roznjaca: ${calculations.dodatneRoznjace}`,
+      ])
+    }
     if (imaKalkanske) {
       pdfOdeljak('Kalkanski stubovi', [
         `Tip: ${stubOpis(stubKalkan)}, ${calculations.brojKalkanskih} kom`,
@@ -613,6 +679,11 @@ export default function Kalkulator() {
       ? `\nUkupno ima ${stuboviTekst}, ${binderiTekst} i ${sBrojem(calculations.brojResetki, ['rešetkasti nosač', 'rešetkasta nosača', 'rešetkastih nosača'])} (${opisResetki(calculations.resetkeDuzine, calculations.straneSaResetkama)}).\n\n`
       : `\nUkupno ima ${stuboviTekst} i ${binderiTekst}.\n\n`
 
+    if (imaStrehu) {
+      ponudaText += strehaTip === 'uvuceni'
+        ? `Streha je ${strehaM} m ${strehaGde}, ispod krova: stubovi su uvučeni, pa je zatvoreni deo širok ${formatM(sirinaZidova).replace('.', ',')} m.\n\n`
+        : `Krov ima strehu od ${strehaM} m ${strehaGde}, preko navedene širine hale.\n\n`
+    }
     if (imaKalkanske) {
       const gde = kalkani === 'oba' ? `(po ${kalkanskihPoStrani} na početku i na kraju hale)` : kalkani === 'pocetak' ? 'na početku hale' : 'na kraju hale'
       ponudaText += `Uz to ${calculations.brojKalkanskih === 1 ? 'ide' : 'idu'} i ${sBrojem(calculations.brojKalkanskih, ['kalkanski stub', 'kalkanska stuba', 'kalkanskih stubova'])} ${gde}.\n\n`
@@ -716,6 +787,7 @@ export default function Kalkulator() {
       tipStubovaUzResetke: imaStubovaUzResetke ? stubOpis(stubUzResetke) : null,
       cenaResetki: calculations.ukupnaCenaResetki,
       ukupnaTezinaResetki: calculations.ukupnaTezinaResetki,
+      streha: imaStrehu ? `${strehaTip === 'uvuceni' ? 'uvučeni stubovi' : 'produžen gornji pojas'} ${strehaM} m, ${strehaGde}` : null,
       brojKalkanskih: calculations.brojKalkanskih,
       kalkanski: imaKalkanske ? { pocetak: kalkanskihPocetak, kraj: kalkanskihKraj, tip: stubOpis(stubKalkan) } : null,
       cenaKalkanskih: calculations.ukupnaCenaKalkanskih,
@@ -731,6 +803,7 @@ export default function Kalkulator() {
             otvorenaPolja: opisOtvorenihPolja(letve.zidovi) || null,
           }
         : null,
+      zatege: zatege?.brojX > 0 ? { profil: `${zatega.naziv} ${zatega.opis}`, brojX: zatege.brojX, komada: zatege.brojZatega, metara: zatege.ukupnoMetara } : null,
       cenaLetvi: calculations.ukupnaCenaLetvi,
       ukupnaTezinaLetvi: calculations.ukupnaTezinaLetvi,
     }
@@ -778,9 +851,11 @@ export default function Kalkulator() {
   ]
 
   const aktivneOpcije = [
+    imaStrehu && `Streha ${strehaM} m`,
     calculations.brojResetki > 0 && `Rešetke ${calculations.brojResetki}`,
     imaKalkanske && `Kalkanski ${calculations.brojKalkanskih}`,
     imaLetvi && `Letve za ${OBLOGE[obloga].naziv}`,
+    zatege?.brojX > 0 && `Zatege ${zatege.brojX} × X`,
   ].filter(Boolean)
 
   const kopirajDugme = (className) => (
@@ -958,11 +1033,14 @@ export default function Kalkulator() {
                 {calculations.brojResetki > 0 && (
                   <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
                     <div>
-                      <p className="mb-1.5 text-xs font-medium text-gray-600">Broj rešetki po strani</p>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Rešetke celom dužinom</p>
                       <OptionButtons
                         ariaLabel="Broj rešetki po strani"
-                        value={calculations.resetkeDuzine.length}
-                        onChange={setBrojResetkiPoStrani}
+                        value={getRucniRaspored(resetkeRucneOse, finalBrojBindera, length) ? null : calculations.resetkeDuzine.length}
+                        onChange={(broj) => {
+                          setResetkeRucneOse(null)
+                          setBrojResetkiPoStrani(broj)
+                        }}
                         options={resetkeOpcije.map((o) => {
                           const duzine = [...new Set(o.duzine.map((d) => formatM(Math.round(d * 100) / 100)))]
                           return {
@@ -972,11 +1050,13 @@ export default function Kalkulator() {
                           }
                         })}
                       />
-                      <p className="mt-1.5 text-xs text-gray-500">
-                        Stubovi na {calculations.straneSaResetkama === 1 ? 'toj strani' : 'tim stranama'} stoje samo na osama{' '}
-                        {calculations.resetkeOseStubova.map((i) => i + 1).join(', ')} (ukupno osa: {finalBrojBindera})
-                      </p>
                     </div>
+                    <RasporedResetki
+                      ose={calculations.resetkeOseStubova}
+                      brojBindera={finalBrojBindera}
+                      razmak={razmakIzmedjuStubova}
+                      onChange={setResetkeRucneOse}
+                    />
                     <div>
                       <p className="mb-1.5 text-xs font-medium text-gray-600">Visina rešetke</p>
                       <Stepper
@@ -1018,6 +1098,58 @@ export default function Kalkulator() {
                         {calculations.brojStubovaUzResetke} kom · {calculations.tezinaStubaUzResetke} kg po stubu · nose binder i krajeve rešetki, pa je predlog jedan profil jači od ostalih stubova
                       </p>
                     </div>
+                  </div>
+                )}
+              </Field>
+
+              <Field label="Streha" hint={imaStrehu ? null : 'Uvučeni stubovi ispod istog krova, ili gornji pojas produžen preko stubova.'}>
+                <OptionButtons
+                  ariaLabel="Streha"
+                  value={strehaStrane}
+                  onChange={setStrehaStrane}
+                  options={[
+                    { value: 'bez', label: 'Bez' },
+                    { value: 'napred', label: 'Prednja strana', sub: padKrova === 1 ? 'viša' : null },
+                    { value: 'pozadi', label: 'Zadnja strana', sub: padKrova === 1 ? 'niža' : null },
+                    { value: 'obe', label: 'Obe strane' },
+                  ]}
+                />
+                {imaStrehu && (
+                  <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Način</p>
+                      <OptionButtons
+                        ariaLabel="Način izrade strehe"
+                        value={strehaTip}
+                        onChange={setStrehaTip}
+                        options={[
+                          { value: 'uvuceni', label: 'Uvučeni stubovi' },
+                          { value: 'pojas', label: 'Produžen gornji pojas' },
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Dužina strehe po strani</p>
+                      <Stepper
+                        ariaLabel="Dužina strehe u cm"
+                        value={Math.round(strehaDuzina * 100)}
+                        onChange={(v) => setStrehaCm((prev) => ({ ...prev, [strehaTip]: v }))}
+                        min={STREHA[strehaTip].min}
+                        max={strehaMax}
+                        step={STREHA.korak}
+                        unit="cm"
+                      />
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        {strehaTip === 'uvuceni'
+                          ? `Krov ostaje širok ${width} m, a zatvoreni deo je ${formatM(sirinaZidova)} m. Cena konstrukcije je ista.`
+                          : `Krov prelazi preko stubova. Dodato: ${sBrojem(calculations.dodatneRoznjace, ['rožnjača', 'rožnjače', 'rožnjača'])} i ${calculations.tezinaPrepusta} kg po binderu, uračunato u cenu.`}
+                      </p>
+                    </div>
+                    {prepustPredugacak && (
+                      <p className="rounded-md bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+                        Pojas {pojasBindera.tip}×{pojasBindera.debljina} je preslab za prepust od {strehaM} m pri razmaku bindera {razmakIzmedjuStubova.toFixed(2)} m (sneg 1 kN/m²). Skratite strehu, uzmite jači binder ili dodajte kosnik.
+                      </p>
+                    )}
                   </div>
                 )}
               </Field>
@@ -1166,6 +1298,57 @@ export default function Kalkulator() {
                   </div>
                 )}
               </Field>
+
+              <Field label="Zatege u krst (X)" hint={imaZatege ? null : 'Ukrućenje u krovu, na dužim stranama i na kalkanima. Nije u ceni.'}>
+                <OptionButtons
+                  ariaLabel="Zatege u krst"
+                  value={imaZatege}
+                  onChange={setImaZatege}
+                  options={[
+                    { value: false, label: 'Bez' },
+                    { value: true, label: 'Izaberi polja' },
+                  ]}
+                />
+                {zatege && (
+                  <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-600">Od čega su zatege</p>
+                      <OptionButtons
+                        ariaLabel="Od čega su zatege"
+                        value={zategaTip}
+                        onChange={setZategaTip}
+                        options={Object.entries(TIPOVI_ZATEGA).map(([value, z]) => ({ value, label: z.naziv, sub: z.opis }))}
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <p className="text-xs font-medium text-gray-600">U koja polja ide X</p>
+                        {Object.keys(izmeneZatega).length > 0 && (
+                          <button type="button" onClick={() => setIzmeneZatega({})} className="text-xs font-medium text-red-700 hover:underline">
+                            Vrati predlog
+                          </button>
+                        )}
+                      </div>
+                      <PoljaZidova
+                        zidovi={zatege.zidovi}
+                        krov={zatege.krov}
+                        tekst={{ da: 'ima X', ne: 'bez X', sve: 'X u sva', nista: 'Skini sve' }}
+                        onChange={(izmene) => setIzmeneZatega((prev) => ({ ...prev, ...izmene }))}
+                      />
+                    </div>
+                    {zategePrekoVrata.length > 0 && (
+                      <p className="rounded-md bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+                        X je u polju koje je ostavljeno otvoreno: {zategePrekoVrata.join('; ')}. Ako su tu vrata, pomerite X u drugo polje.
+                      </p>
+                    )}
+                    <div className="rounded-lg border border-gray-300 bg-white p-3">
+                      <p className="text-xs font-medium text-gray-600">Ukupno zatega {zatega.naziv} · nisu u ceni</p>
+                      <p className="mt-0.5 text-lg font-bold tabular-nums text-gray-900">{zatege.ukupnoMetara} m · {formatKg(zategeKg)} kg</p>
+                      <p className="text-sm tabular-nums text-gray-700">{zatege.brojX} × X = {zatege.brojZatega} kom</p>
+                    </div>
+                  </div>
+                )}
+              </Field>
             </DodatneOpcije>
           </Card>
 
@@ -1195,12 +1378,12 @@ export default function Kalkulator() {
                 />
                 <CostRow
                   label="Binderi"
-                  detail={`${calculations.brojBindera} × ${calculations.tezinaBindera} kg · ${binderData?.nosivost?.toLowerCase()} nosivost`}
+                  detail={`${calculations.brojBindera} × ${calculations.tezinaBindera} kg · ${binderData?.nosivost?.toLowerCase()} nosivost${calculations.tezinaPrepusta > 0 ? ' · sa strehom' : ''}`}
                   value={calculations.ukupnaCenaBindera}
                 />
                 <CostRow
                   label="Rožnjače"
-                  detail={`${calculations.ukupanBrojRoznjaca} m · ${tipRoznjace} · ${formatKg(calculations.ukupnaTezinaRoznjaca)} kg`}
+                  detail={`${calculations.ukupanBrojRoznjaca} m · ${tipRoznjace} · ${formatKg(calculations.ukupnaTezinaRoznjaca)} kg${calculations.dodatneRoznjace > 0 ? ` · +${calculations.dodatneRoznjace} za strehu` : ''}`}
                   value={calculations.ukupnaCenaRoznjaca}
                 />
                 {calculations.brojResetki > 0 && (
@@ -1237,6 +1420,13 @@ export default function Kalkulator() {
                 <div className="mt-3 rounded-md bg-gray-50 px-2.5 py-2 text-xs text-gray-600">
                   <p className="font-medium text-gray-900">Letve {izabranaLetva} × 2.8mm · nisu u ceni</p>
                   <p className="mt-0.5 tabular-nums">{letveKolicina}</p>
+                </div>
+              )}
+
+              {zatege?.brojX > 0 && (
+                <div className="mt-2 rounded-md bg-gray-50 px-2.5 py-2 text-xs text-gray-600">
+                  <p className="font-medium text-gray-900">Zatege {zatega.naziv} u krst · nisu u ceni</p>
+                  <p className="mt-0.5 tabular-nums">{zatege.brojX} × X · {zatege.brojZatega} kom · {zatege.ukupnoMetara} m · {formatKg(zategeKg)} kg</p>
                 </div>
               )}
 
@@ -1332,6 +1522,33 @@ export default function Kalkulator() {
               stubTipKalkan={stubKalkan?.tip}
               letve={letve}
               letvaTip={izabranaLetva}
+              zatege={zatege}
+              zategaTip={zategaTip}
+              streha={streha}
+              statikaUlaz={selectedStub && dostupniBinderi.length > 1 ? {
+                length,
+                width,
+                height,
+                padKrova,
+                brojBindera: calculations.brojBindera,
+                brojRoznjaca: calculations.brojRoznjacaPoBinderu,
+                binderProfili: dostupniBinderi,
+                stub: { tip: selectedStub.tip, debljina: selectedStub.debljina },
+                stubR: stubUzResetke ? { tip: stubUzResetke.tip, debljina: stubUzResetke.debljina } : null,
+                stubK: imaKalkanske ? { tip: stubKalkan.tip, debljina: stubKalkan.debljina } : null,
+                roznjacaTip: tipRoznjace,
+                resetkeStrane: calculations.straneSaResetkama,
+                resetkeOse: calculations.resetkeOseStubova,
+                resetkaProfili: resetkaData.profili,
+                resetkaVisinaCm: resetkaVisina,
+                kalkanskihPocetak,
+                kalkanskihKraj,
+                streha,
+                letve,
+                zatege,
+                zategaTip,
+                krov: obloga === 'lim' ? 'lim' : 'panel',
+              } : null}
               onCaptureReady={(fn) => { capture3DRef.current = fn }}
             />
           </Card>
@@ -1353,6 +1570,7 @@ export default function Kalkulator() {
               kalkanskihPocetak={kalkanskihPocetak}
               kalkanskihKraj={kalkanskihKraj}
               stubTipKalkan={imaKalkanske ? stubKalkan?.tip : null}
+              streha={streha}
             />
           </Card>
 

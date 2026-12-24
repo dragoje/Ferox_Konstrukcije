@@ -688,6 +688,12 @@ export default function Projekti() {
                           Kalkanski stubovi: {detaljiProjekat.detalji.brojKalkanskih} kom ({detaljiProjekat.detalji.kalkanski.tip}), početak {detaljiProjekat.detalji.kalkanski.pocetak}, kraj {detaljiProjekat.detalji.kalkanski.kraj}
                         </li>
                       )}
+                      {detaljiProjekat.detalji.streha && <li>Streha: {detaljiProjekat.detalji.streha}</li>}
+                      {detaljiProjekat.detalji.zatege && (
+                        <li>
+                          Zatege u krst{detaljiProjekat.detalji.zatege.profil ? ` (${detaljiProjekat.detalji.zatege.profil})` : ''}: {detaljiProjekat.detalji.zatege.brojX} × X, {detaljiProjekat.detalji.zatege.komada} kom, {detaljiProjekat.detalji.zatege.metara} m (nisu u ceni)
+                        </li>
+                      )}
                       {detaljiProjekat.detalji.letve && (
                         <li>
                           Letve za {detaljiProjekat.detalji.letve.obloga}: {detaljiProjekat.detalji.letve.metara} m ({detaljiProjekat.detalji.letve.tip}), redova {detaljiProjekat.detalji.letve.redova}{detaljiProjekat.detalji.letve.uCeni === false && ', nisu u ceni'}
