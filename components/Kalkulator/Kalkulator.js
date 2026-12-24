@@ -12,6 +12,7 @@ import {
   STUBOVI_PO_DUZINI,
   STUBOVI_KALKAN_MANJI,
   BINDERI_PO_SIRINI,
+  BINDERI_PARALELNI,
   ROZNJACE,
   RESETKE,
   RESETKA_VISINA,
@@ -24,6 +25,9 @@ import {
   izracunajKonstrukciju,
   getStubLengthFromShedHeight,
   getWidthCategory,
+  getStubZaDuzinu,
+  getStuboviZaDuzinu,
+  getVisineParalelne,
   getSuggestedStubIndex,
   getSuggestedTipRoznjace,
   getSuggestedBrojBindera,
@@ -40,6 +44,7 @@ import {
   getSuggestedTipLetve,
   OBLOGE,
   izdrziVetar,
+  PAD_KROVA_STEPENI,
   MAX_RASPON_LETVE,
   ODMAK_LETVI,
   STREHA,
@@ -110,8 +115,8 @@ const parseDimenzije = (input) => {
   if (length < 1 || length > 100 || !Number.isInteger(length)) {
     return { error: 'Dužina mora biti ceo broj od 1 do 100 m' }
   }
-  if (width < 5 || width > 16 || !Number.isInteger(width)) {
-    return { error: 'Širina mora biti ceo broj od 5 do 16 m' }
+  if (width < 5 || width > 18 || !Number.isInteger(width)) {
+    return { error: 'Širina mora biti ceo broj od 5 do 18 m' }
   }
   if (!VALID_HEIGHTS.includes(height)) {
     return { error: 'Visina mora biti od 2.5 do 6 m (koraci 0.5)' }
@@ -232,6 +237,9 @@ export default function Kalkulator() {
   const [strehaTip, setStrehaTip] = useState('uvuceni') // 'uvuceni' | 'pojas'
   const [strehaCm, setStrehaCm] = useState({ uvuceni: STREHA.uvuceni.podrazumevana, pojas: STREHA.pojas.podrazumevana })
   const [imaZatege, setImaZatege] = useState(false)
+  const [binderTip, setBinderTip] = useState(null) // jedna voda: 'trougao' | 'paralelna'; null = po širini
+  const [vezaBindera, setVezaBindera] = useState('strana') // paralelna rešetka: 'strana' (između stubova) | 'vrh' (na stubovima)
+  const [stubVisiIndex, setStubVisiIndex] = useState(null) // viša strana uz paralelnu rešetku; null = predlog
   const [zategaTip, setZategaTip] = useState('fi16') // ključ iz TIPOVI_ZATEGA
   const [izmeneZatega, setIzmeneZatega] = useState({}) // ključ polja → X (true/false)
 
@@ -284,24 +292,35 @@ export default function Kalkulator() {
     setDimenzijeError(null)
   }
 
+  // --- Binderi ---
+  const widthCategory = getWidthCategory(width)
+  // Na jednu vodu preko 8 m trougaoni binder postaje previsok, pa se predlaže paralelna rešetka
+  const paralelniBinderi = padKrova === 1 ? BINDERI_PARALELNI[widthCategory] : null
+  const suggestedBinderTip = paralelniBinderi ? 'paralelna' : 'trougao'
+  const paralelna = Boolean(paralelniBinderi) && (binderTip ?? suggestedBinderTip) === 'paralelna'
+  const binderVarijante = (paralelna ? paralelniBinderi : BINDERI_PO_SIRINI[widthCategory]) || []
+  const binderData = binderVarijante[Math.min(binderNivo, binderVarijante.length - 1)] || null
+  const dostupniBinderi = binderData?.profili || []
+  const binderVisinaCm = paralelna ? binderData.visina : null
+
   // --- Stubovi ---
-  const stubDuzina = getStubLengthFromShedHeight(height)
-  const dostupniStubovi = STUBOVI_PO_DUZINI[stubDuzina] || []
+  // Rešetka zakačena sa strane: stub ide do gornjeg pojasa, pa je duži od svetle visine
+  const saStrane = paralelna && vezaBindera === 'strana' && !(strehaStrane !== 'bez' && strehaTip === 'uvuceni')
+  const dodatakStuba = saStrane ? binderVisinaCm / 100 - parseInt(dostupniBinderi[0].tip, 10) / 1000 / Math.cos((PAD_KROVA_STEPENI[1] * Math.PI) / 180) : 0
+  const visinaNizih = height + dodatakStuba
+  const stubDuzina = getStubLengthFromShedHeight(visinaNizih)
+  const dostupniStubovi = getStuboviZaDuzinu(visinaNizih, STUBOVI_PO_DUZINI)
+  const nizaPreko6 = visinaNizih > 6
   const selectedStub = dostupniStubovi[selectedStubIndex] || dostupniStubovi[0]
   const suggestedStubIndex = getSuggestedStubIndex(dostupniStubovi)
 
   // Kada se promeni visina hale, izaberi predloženi stub
   useEffect(() => {
-    setSelectedStubIndex(getSuggestedStubIndex(STUBOVI_PO_DUZINI[getStubLengthFromShedHeight(height)] || []))
+    setSelectedStubIndex(getSuggestedStubIndex(STUBOVI_PO_DUZINI[stubDuzina] || []))
     setStubUzResetkeIndex(null)
     setStubKalkanIndex(null)
-  }, [height])
-
-  // --- Binderi ---
-  const widthCategory = getWidthCategory(width)
-  const binderVarijante = BINDERI_PO_SIRINI[widthCategory] || []
-  const binderData = binderVarijante[Math.min(binderNivo, binderVarijante.length - 1)] || null
-  const dostupniBinderi = binderData?.profili || []
+    setStubVisiIndex(null)
+  }, [height, stubDuzina])
 
   const suggestedBrojBindera = getSuggestedBrojBindera(length)
   const finalBrojBindera = Math.max(2, brojBindera !== null ? brojBindera : suggestedBrojBindera)
@@ -320,14 +339,6 @@ export default function Kalkulator() {
   const ankerPlocaCenaPoStubu = selectedStub ? ANKER_PLOCA_CENA[selectedStub.tip] || 0 : 0
   const ankerSrafData = selectedStub ? ANKER_SRAFO_CENA.find((item) => item.tip === selectedStub.tip) || null : null
 
-  // --- Rešetke: podela strane, i stubovi na njihovim krajevima (mogu biti jači) ---
-  const resetkeOpcije = getResetkeOpcije(finalBrojBindera, length)
-  const glavniStubIndex = dostupniStubovi[selectedStubIndex] ? selectedStubIndex : 0
-  const suggestedStubUzResetkeIndex = getSuggestedStubUzResetkeIndex(dostupniStubovi, glavniStubIndex)
-  const stubUzResetkeIdx = Math.min(stubUzResetkeIndex ?? suggestedStubUzResetkeIndex, Math.max(0, dostupniStubovi.length - 1))
-  const stubUzResetke = dostupniStubovi[stubUzResetkeIdx] || selectedStub
-  const ankerSrafDataUzResetke = stubUzResetke ? ANKER_SRAFO_CENA.find((item) => item.tip === stubUzResetke.tip) || null : null
-
   // --- Streha: uvučeni stubovi ili produžen gornji pojas ---
   const imaStrehu = strehaStrane !== 'bez'
   const strehaMax = strehaTip === 'uvuceni' ? Math.floor((width * 100) / 3 / 10) * 10 : STREHA.pojas.max
@@ -342,6 +353,29 @@ export default function Kalkulator() {
   const prepustPredugacak = imaStrehu && strehaTip === 'pojas' && pojasBindera
     && !izdrziPrepust(pojasBindera.tip, pojasBindera.debljina, strehaDuzina, razmakIzmedjuStubova)
 
+  // --- Paralelna rešetka: stubovi na višoj (prednjoj) strani su duži za pad krova ---
+  const katalogStubova = Object.fromEntries(Object.entries(STUBOVI_PO_DUZINI).map(([d, l]) => [d, [...(STUBOVI_KALKAN_MANJI[d] || []), ...l]]))
+  const visine = paralelna ? getVisineParalelne({ width, height, streha, dodatak: dodatakStuba }) : null
+  const stuboviVisi = paralelna ? getStuboviZaDuzinu(visine.visa, STUBOVI_PO_DUZINI) : []
+  const suggestedStubVisiIndex = getSuggestedStubIndex(stuboviVisi)
+  const stubVisiIdx = Math.min(stubVisiIndex ?? suggestedStubVisiIndex, Math.max(0, stuboviVisi.length - 1))
+  const stubVisi = stuboviVisi[stubVisiIdx] || null
+  const { visa: visinaVise, visaSvetla } = stubVisi
+    ? getVisineParalelne({ width, height, streha, dodatak: dodatakStuba, profil: parseInt(stubVisi.tip, 10) / 1000 })
+    : { visa: height, visaSvetla: height }
+  const metriTekst = (v) => String(Math.round(v * 100) / 100).replace('.', ',')
+  const visinaViseTekst = visinaVise.toFixed(2).replace('.', ',')
+
+  // --- Rešetke: podela strane, i stubovi na njihovim krajevima (mogu biti jači) ---
+  const resetkeOpcije = getResetkeOpcije(finalBrojBindera, length)
+  // Rešetke su na prednjoj strani, pa uz paralelnu rešetku njihovi stubovi imaju visinu više strane
+  const stuboviUzResetke = paralelna ? stuboviVisi : dostupniStubovi
+  const glavniStubIndex = paralelna ? stubVisiIdx : dostupniStubovi[selectedStubIndex] ? selectedStubIndex : 0
+  const suggestedStubUzResetkeIndex = getSuggestedStubUzResetkeIndex(stuboviUzResetke, glavniStubIndex)
+  const stubUzResetkeIdx = Math.min(stubUzResetkeIndex ?? suggestedStubUzResetkeIndex, Math.max(0, stuboviUzResetke.length - 1))
+  const stubUzResetke = stuboviUzResetke[stubUzResetkeIdx] || selectedStub
+  const ankerSrafDataUzResetke = stubUzResetke ? ANKER_SRAFO_CENA.find((item) => item.tip === stubUzResetke.tip) || null : null
+
   // --- Kalkanski stubovi: između ugaonih stubova na početku i/ili kraju hale ---
   const suggestedBrojKalkanskih = getSuggestedBrojKalkanskih(sirinaZidova)
   const kalkanskihPoStrani = brojKalkanskihPoStrani ?? suggestedBrojKalkanskih
@@ -349,12 +383,20 @@ export default function Kalkulator() {
   const kalkanskihKraj = kalkani === 'kraj' || kalkani === 'oba' ? kalkanskihPoStrani : 0
   const razmakKalkanskih = sirinaZidova / (kalkanskihPoStrani + 1)
   // Manji profili su na početku liste i biraju se ručno; predlog je i dalje među običnim stubovima
-  const manjiKalkanski = (dostupniStubovi.length > 0 && STUBOVI_KALKAN_MANJI[stubDuzina]) || []
-  const stuboviZaKalkan = [...manjiKalkanski, ...dostupniStubovi]
-  const suggestedStubKalkanIndex = manjiKalkanski.length + getSuggestedStubKalkanIndex(dostupniStubovi, height, razmakKalkanskih)
+  // Uz paralelnu rešetku su razne visine: profil se bira prema najvišem, a svaki se računa po svojoj dužini
+  const duzineKalkanskih = visine
+    ? Array.from({ length: kalkanskihPoStrani }, (_, i) => visine.naKalkanu((i + 1) * razmakKalkanskih))
+    : []
+  const visinaKalkanskog = visine ? Math.max(...duzineKalkanskih) : height
+  const stuboviKalkanVisina = visine ? getStuboviZaDuzinu(visinaKalkanskog, STUBOVI_PO_DUZINI) : dostupniStubovi
+  const manjiKalkanski = (dostupniStubovi.length > 0 && (visine
+    ? getStuboviZaDuzinu(visinaKalkanskog, STUBOVI_KALKAN_MANJI)
+    : STUBOVI_KALKAN_MANJI[stubDuzina])) || []
+  const stuboviZaKalkan = [...manjiKalkanski, ...stuboviKalkanVisina]
+  const suggestedStubKalkanIndex = manjiKalkanski.length + getSuggestedStubKalkanIndex(stuboviKalkanVisina, visinaKalkanskog, razmakKalkanskih)
   const stubKalkanIdx = Math.min(stubKalkanIndex ?? suggestedStubKalkanIndex, Math.max(0, stuboviZaKalkan.length - 1))
   const stubKalkan = stuboviZaKalkan[stubKalkanIdx] || null
-  const kalkanSlabZaVetar = stubKalkan && !izdrziVetar(stubKalkan.tip, stubKalkan.debljina, height, razmakKalkanskih)
+  const kalkanSlabZaVetar = stubKalkan && !izdrziVetar(stubKalkan.tip, stubKalkan.debljina, visinaKalkanskog, razmakKalkanskih)
   const ankerSrafDataKalkan = stubKalkan ? ANKER_SRAFO_CENA.find((item) => item.tip === stubKalkan.tip) || null : null
 
   // --- Letve za panel ili lim ---
@@ -377,6 +419,8 @@ export default function Kalkulator() {
         kalkanskihPocetak,
         kalkanskihKraj,
         streha,
+        binderVisinaCm,
+        dodatakStuba,
         izmene: izmenePolja,
       })
     : null
@@ -407,6 +451,8 @@ export default function Kalkulator() {
         kalkanskihPocetak,
         kalkanskihKraj,
         streha,
+        binderVisinaCm,
+        dodatakStuba,
         izmene: izmeneZatega,
       })
     : null
@@ -455,6 +501,12 @@ export default function Kalkulator() {
     zategaKgPoM: zatega.kgPoM,
     cenaZategaPoKg,
     streha,
+    ...(paralelna && stubVisi ? {
+      stubVisi,
+      stubUzResetkeNizi: stubUzResetke ? getStubZaDuzinu(stubUzResetke, visinaNizih, katalogStubova) : null,
+      stuboviKalkan: Array.from({ length: (kalkanskihPocetak > 0) + (kalkanskihKraj > 0) }, () => duzineKalkanskih.map((d) => getStubZaDuzinu(stubKalkan, d, katalogStubova))).flat(),
+      ankerPoTipu: Object.fromEntries(Object.keys(ANKER_PLOCA_CENA).map((tip) => [tip, { ploca: ANKER_PLOCA_CENA[tip] || 0, sraf: ANKER_SRAFO_CENA.find((x) => x.tip === tip)?.cena || 0 }])),
+    } : {}),
   })
   const imaKalkanske = calculations.brojKalkanskih > 0
   const imaLetvi = calculations.letveMetara > 0
@@ -462,10 +514,12 @@ export default function Kalkulator() {
   const zategeOpis = `${zatega.naziv} ${zatega.opis}`
   const letveKolicina = `${calculations.letveMetara} m · ${sBrojem(calculations.letveSipki, ['šipka', 'šipke', 'šipki'])} od 6 m · ${formatKg(calculations.ukupnaTezinaLetvi)} kg`
   const resetkaData = RESETKE[resetkaNivo]
-  const otpadMetara = 6 - parseFloat(stubDuzina)
+  const otpadMetara = nizaPreko6 ? Math.ceil(visinaNizih / 3) * 3 - visinaNizih : 6 - parseFloat(stubDuzina)
   const imaStubovaUzResetke = calculations.brojStubovaUzResetke > 0
+  const stubOpisKratko = (st) => (st ? `${st.tip} ${st.debljina}` : '')
   const stubOpis = (st) => (st ? `${st.tip} x ${st.debljina}` : '')
   const stubUzResetkeDrugaciji = imaStubovaUzResetke && stubUzResetke !== selectedStub
+  const imaVisih = paralelna && calculations.straneSaResetkama === 0 // obični stubovi na višoj strani
   const resetkaKgPoM = calculations.ukupnaDuzinaResetki > 0 ? calculations.ukupnaTezinaResetki / calculations.ukupnaDuzinaResetki : 0
   const resetkeMaseOpis = () => {
     const vidjeno = new Map()
@@ -528,7 +582,7 @@ export default function Kalkulator() {
     doc.setFont('helvetica', 'normal')
     if (selectedStub) {
       doc.text(`Tip: ${selectedStub.tip} x ${selectedStub.debljina}`, 20, yPos)
-      doc.text(`Dužina stuba: ${stubDuzina}m`, 20, yPos + 5)
+      doc.text(`Dužina stuba: ${stubDuzina}m${imaVisih ? `; visi stubovi ${stubOpis(stubVisi)}, ${visinaVise.toFixed(2)}m` : ''}`, 20, yPos + 5)
       doc.text(`Težina po stubu: ${calculations.tezinaStuba}kg`, 20, yPos + 10)
       doc.text(`Ukupna težina stubova: ${calculations.ukupnaTezinaStubova.toFixed(2)}kg`, 20, yPos + 15)
       doc.text(
@@ -563,7 +617,7 @@ export default function Kalkulator() {
     doc.setFontSize(10)
     doc.setFont('helvetica', 'normal')
     if (binderData) {
-      doc.text(`Tip: ${binderData.nosivost} nosivost`, 20, yPos)
+      doc.text(`Tip: ${binderData.nosivost} nosivost${paralelna ? `, paralelna resetka ${binderVisinaCm} cm` : ''}`, 20, yPos)
       yPos += 5
       doc.text(`Masa bindera: ${calculations.tezinaBindera}kg`, 20, yPos)
       doc.text(`Broj bindera: ${calculations.brojBindera}`, 20, yPos + 5)
@@ -678,10 +732,11 @@ export default function Kalkulator() {
     ponudaText += 'Profili za konstrukciju:\n'
     if (selectedStub) {
       ponudaText += `Stubovi: ${stubOpis(selectedStub)}\n`
+      if (imaVisih) ponudaText += `Viši stubovi: ${stubOpis(stubVisi)}\n`
       if (stubUzResetkeDrugaciji) ponudaText += `Stubovi uz rešetke: ${stubOpis(stubUzResetke)}\n`
     }
     if (dostupniBinderi.length > 0) {
-      ponudaText += `Binderi: ${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}\n`
+      ponudaText += `Binderi: ${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}${paralelna ? `, paralelna rešetka visine ${binderVisinaCm} cm` : ''}\n`
     }
     if (roznjacaData) {
       ponudaText += `Rožnjače: ${tipRoznjace} x 2.8mm\n`
@@ -698,6 +753,8 @@ export default function Kalkulator() {
     ponudaText += calculations.brojResetki > 0
       ? `\nUkupno ima ${stuboviTekst}, ${binderiTekst} i ${sBrojem(calculations.brojResetki, ['rešetkasti nosač', 'rešetkasta nosača', 'rešetkastih nosača'])} (${opisResetki(calculations.resetkeDuzine, calculations.straneSaResetkama)}).\n\n`
       : `\nUkupno ima ${stuboviTekst} i ${binderiTekst}.\n\n`
+
+    if (paralelna) ponudaText += `Visina ispod rešetke je ${metriTekst(height)} m na nižoj i ${metriTekst(visaSvetla)} m na višoj strani.\n\n`
 
     if (imaStrehu) {
       ponudaText += strehaTip === 'uvuceni'
@@ -783,8 +840,8 @@ export default function Kalkulator() {
       brojStubova: calculations.brojStubova,
       brojBindera: calculations.brojBindera,
       ukupanBrojRoznjaca: calculations.ukupanBrojRoznjaca,
-      tipStubova: selectedStub ? `${selectedStub.tip} x ${selectedStub.debljina}` : null,
-      tipBindera: dostupniBinderi.length > 0 ? `${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}` : null,
+      tipStubova: selectedStub ? `${selectedStub.tip} x ${selectedStub.debljina}${imaVisih ? `, viši ${stubOpis(stubVisi)}` : ''}` : null,
+      tipBindera: dostupniBinderi.length > 0 ? `${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}${paralelna ? `, paralelna rešetka ${binderVisinaCm} cm, ispod rešetke ${metriTekst(height)} i ${metriTekst(visaSvetla)} m` : ''}` : null,
       tipRoznjaca: tipRoznjace ? `${tipRoznjace} x 2.8mm` : null,
       ukupnaTezina: calculations.ukupnaTezina,
       ukupnaTezinaStubova: calculations.ukupnaTezinaStubova,
@@ -956,8 +1013,8 @@ export default function Kalkulator() {
               hint={
                 selectedStub && (
                   <>
-                    Dužina stuba {stubDuzina} m · {calculations.tezinaStuba} kg po stubu · ploča {selectedStub.ploca} € ·{' '}
-                    {imaStubovaUzResetke ? `${calculations.brojStubovaObicnih} kom + ${calculations.brojStubovaUzResetke} uz rešetke` : `${calculations.brojStubova} kom`}
+                    Dužina stuba {saStrane ? metriTekst(visinaNizih) : stubDuzina} m{nizaPreko6 ? ' (nastavlja se)' : ''} · {calculations.tezinaStuba} kg po stubu · ploča {selectedStub.ploca} € ·{' '}
+                    {imaVisih ? `${calculations.brojBindera} kom na nižoj strani` : imaStubovaUzResetke ? `${calculations.brojStubovaObicnih} kom + ${calculations.brojStubovaUzResetke} uz rešetke` : `${calculations.brojStubova} kom`}
                   </>
                 )
               }
@@ -982,11 +1039,65 @@ export default function Kalkulator() {
                     className="mt-0.5 h-4 w-4 shrink-0 accent-gray-900"
                   />
                   <span>
-                    Uračunaj otpad: {String(otpadMetara).replace('.', ',')} m po stubu ({selectedStub.dodatnaTezina} kg) po nabavnoj ceni {cenaMaterijalaPoKg.toFixed(2)} €/kg
+                    Uračunaj otpad: {metriTekst(otpadMetara)} m po stubu ({selectedStub.dodatnaTezina} kg) po nabavnoj ceni {cenaMaterijalaPoKg.toFixed(2)} €/kg
                   </span>
                 </label>
               )}
             </Field>
+
+            {paralelniBinderi && (
+              <Field
+                label="Oblik bindera"
+                hint={paralelna
+                  ? `Rešetka visine ${binderVisinaCm} cm prati pad krova. Svetla visina ispod nje je ${metriTekst(height)} m na nižoj i ${metriTekst(visaSvetla)} m na višoj strani.`
+                  : 'Donji pojas je vodoravan, svi stubovi su iste visine.'}
+              >
+                <OptionButtons
+                  ariaLabel="Oblik bindera"
+                  value={paralelna ? 'paralelna' : 'trougao'}
+                  onChange={setBinderTip}
+                  options={[
+                    { value: 'paralelna', label: 'Paralelna rešetka', suggested: suggestedBinderTip === 'paralelna' },
+                    { value: 'trougao', label: 'Trougao' },
+                  ]}
+                />
+              </Field>
+            )}
+
+            {paralelna && (
+              <Field
+                label="Veza sa stubom"
+                hint={saStrane
+                  ? `Gornji pojas leži na stubu, a donji se šrafi za njega sa strane. Stubovi su ${metriTekst(visinaNizih)} i ${metriTekst(visinaVise)} m.`
+                  : vezaBindera === 'strana'
+                    ? 'Kod uvučenih stubova rešetka leži na stubovima.'
+                    : `Cela rešetka leži na stubovima od ${metriTekst(visinaNizih)} i ${metriTekst(visinaVise)} m. Stubovi se više savijaju od vetra.`}
+              >
+                <OptionButtons
+                  ariaLabel="Veza rešetke sa stubom"
+                  value={vezaBindera}
+                  onChange={setVezaBindera}
+                  options={[
+                    { value: 'strana', label: 'Sa strane stuba', suggested: true },
+                    { value: 'vrh', label: 'Na vrhu stuba' },
+                  ]}
+                />
+              </Field>
+            )}
+
+            {imaVisih && (
+              <Field
+                label="Viši stubovi"
+                hint={`Prednja strana, ${visinaViseTekst} m · ${calculations.brojBindera} kom · ${calculations.tezinaVisegStuba} kg po stubu${stubVisi?.nastavljen ? ' · duži od šipke od 6 m, pa se nastavljaju' : ''}`}
+              >
+                <OptionButtons
+                  ariaLabel="Profil viših stubova"
+                  value={stubVisiIdx}
+                  onChange={setStubVisiIndex}
+                  options={stuboviVisi.map((stub, index) => ({ value: index, label: stub.tip, sub: stub.debljina, suggested: index === suggestedStubVisiIndex }))}
+                />
+              </Field>
+            )}
 
             <Field label="Broj bindera" hint={`Razmak između stubova ${razmakIzmedjuStubova.toFixed(2)} m`}>
               <OptionButtons ariaLabel="Broj bindera" value={finalBrojBindera} onChange={setBrojBindera} options={brojBinderaOpcije} />
@@ -1108,7 +1219,7 @@ export default function Kalkulator() {
                         ariaLabel="Profil stubova uz rešetke"
                         value={stubUzResetkeIdx}
                         onChange={setStubUzResetkeIndex}
-                        options={dostupniStubovi.map((stub, index) => ({
+                        options={stuboviUzResetke.map((stub, index) => ({
                           value: index,
                           label: stub.tip,
                           sub: stub.debljina,
@@ -1396,7 +1507,9 @@ export default function Kalkulator() {
                 <CostRow
                   label="Stubovi"
                   detail={`${
-                    stubUzResetkeDrugaciji
+                    imaVisih
+                      ? `${calculations.brojBindera} × ${stubOpisKratko(selectedStub)} + ${calculations.brojBindera} viših × ${stubOpisKratko(stubVisi)}`
+                      : stubUzResetkeDrugaciji
                       ? `${calculations.brojStubovaObicnih} × ${selectedStub?.tip} ${selectedStub?.debljina} + ${calculations.brojStubovaUzResetke} × ${stubUzResetke.tip} ${stubUzResetke.debljina}`
                       : `${calculations.brojStubova} × ${selectedStub?.tip} ${selectedStub?.debljina}`
                   } · ${formatKg(calculations.ukupnaTezinaStubova)} kg`}
@@ -1404,7 +1517,7 @@ export default function Kalkulator() {
                 />
                 <CostRow
                   label="Binderi"
-                  detail={`${calculations.brojBindera} × ${calculations.tezinaBindera} kg · ${binderData?.nosivost?.toLowerCase()} nosivost${calculations.tezinaPrepusta > 0 ? ' · sa strehom' : ''}`}
+                  detail={`${calculations.brojBindera} × ${calculations.tezinaBindera} kg · ${binderData?.nosivost?.toLowerCase()} nosivost${paralelna ? ` · rešetka ${binderVisinaCm} cm` : ''}${calculations.tezinaPrepusta > 0 ? ' · sa strehom' : ''}`}
                   value={calculations.ukupnaCenaBindera}
                 />
                 <CostRow
@@ -1551,6 +1664,9 @@ export default function Kalkulator() {
               zatege={zatege}
               zategaTip={zategaTip}
               streha={streha}
+              binderVisinaCm={binderVisinaCm}
+              binderSaStrane={saStrane}
+              stubTipVisi={paralelna ? stubVisi?.tip : null}
               brojAnkerPloca={includeAnkerPloca ? calculations.brojAnkerisanih : 0}
               statikaUlaz={selectedStub && dostupniBinderi.length > 1 ? {
                 length,
@@ -1571,6 +1687,9 @@ export default function Kalkulator() {
                 kalkanskihPocetak,
                 kalkanskihKraj,
                 streha,
+                binderVisinaCm,
+                binderSaStrane: saStrane,
+                stubV: paralelna && stubVisi ? { tip: stubVisi.tip, debljina: stubVisi.debljina } : null,
                 letve,
                 zatege,
                 zategaTip,

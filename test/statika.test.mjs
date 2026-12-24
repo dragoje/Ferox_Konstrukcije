@@ -8,11 +8,11 @@ import { udarniPritisak, skIzNadmorskeVisine } from '../lib/statika/opterecenja.
 import { izracunajStatiku } from '../lib/statika/index.js'
 import { getKomadiRoznjace, opisKomadaRoznjace } from '../lib/halaGeometrija.js'
 import { presekZatege } from '../lib/statika/model.js'
-import { STUBOVI_PO_DUZINI, STUBOVI_KALKAN_MANJI, BINDERI_PO_SIRINI, ROZNJACE, RESETKE } from '../data/konstrukcijaData.js'
+import { STUBOVI_PO_DUZINI, STUBOVI_KALKAN_MANJI, BINDERI_PO_SIRINI, BINDERI_PARALELNI, ROZNJACE, RESETKE } from '../data/konstrukcijaData.js'
 import {
   getLetveRaspored, getZategeRaspored, getResetkeRaspored, getResetkeDelovi, getStubLengthFromShedHeight, getSuggestedBrojBindera,
   getSuggestedStubIndex, getSuggestedStubKalkanIndex, getSuggestedTipRoznjace, getWidthCategory,
-  izracunajKonstrukciju, kgPoMetruProfila, TIPOVI_ZATEGA,
+  izracunajKonstrukciju, kgPoMetruProfila, TIPOVI_ZATEGA, getVisineParalelne, getStuboviZaDuzinu, getStubZaDuzinu,
 } from '../lib/kalkulacija.js'
 
 const blizu = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol * Math.max(1e-12, Math.abs(b)), `${a} ≠ ${b}`)
@@ -168,4 +168,63 @@ test('kalkanski stub 80x60 u statici: jača osa je upravno na zid', () => {
   const st = r.model.stapovi.find((x) => x.grupa === 'kalkanski')
   assert.deepEqual(st.visina, [1, 0, 0])
   assert.ok(st.I1 > st.I2)
+})
+
+function paralelna({ width, nivo = 0, length = 16, height = 4, rs = 0, kal = 0, streha = null, letve = false, zatege = false, ...ostalo }) {
+  const b = BINDERI_PARALELNI[width][nivo]
+  const n = getSuggestedBrojBindera(length)
+  const visine = getVisineParalelne({ width, height, streha })
+  const visi = getStuboviZaDuzinu(visine.visa, STUBOVI_PO_DUZINI)
+  const stubV = visi[getSuggestedStubIndex(visi)]
+  const o = {
+    length, width, height, padKrova: 1, brojBindera: n, resetkeStrane: rs, resetkeOse: rs ? getResetkeRaspored(n, length).oseStubova : null,
+    kalkanskihPocetak: kal, kalkanskihKraj: kal, streha, binderVisinaCm: b.visina,
+  }
+  return {
+    ...o, brojRoznjaca: b.roznjace[1], binderProfili: b.profili, stub: STUBOVI_PO_DUZINI['4'][4], stubR: stubV, stubV, stubK: kal ? STUBOVI_PO_DUZINI['4'][4] : null,
+    roznjacaTip: '80x40', resetkaProfili: RESETKE[0].profili, resetkaVisinaCm: 50,
+    zatege: zatege ? getZategeRaspored({ ...o, resetkaVisinaM: 0.5 }) : null, letve: letve ? getLetveRaspored({ ...o, brojRedova: 3 }) : null, ...ostalo,
+  }
+}
+
+test('paralelna rešetka: samoprovera, visine i nosivost za svaku širinu', () => {
+  for (const [w, lista] of Object.entries(BINDERI_PARALELNI)) {
+    const width = Number(w)
+    const cfg = paralelna({ width, length: 8, sk: 1.5 })
+    const r = izracunajStatiku(cfg)
+    assert.ok(r.kontrole.ok, w)
+    const [niski, visoki] = ['pozadi', 'napred'].map((id) => r.model.strane.find((s) => s.id === id))
+    blizu(niski.visina, 4)
+    blizu(visoki.visina, getVisineParalelne({ width, height: 4, profil: visoki.profil }).visa)
+    for (const g of ['gornji', 'donji', 'ispuna']) assert.ok(r.tabela.find((t) => t.grupa === g).sneg.u <= 1, `${w} ${g}`)
+    for (const v of lista) {
+      const teorija = v.profili.reduce((z, p) => z + kgPoMetruProfila(p.tip, p.debljina) * p.duzina, 0)
+      assert.ok(Math.abs(v.masa - teorija) <= 3, `${w} ${v.nosivost}`)
+    }
+  }
+  for (const dodatak of [
+    { rs: 1, zatege: true }, { rs: 2, letve: true }, { kal: 2, letve: true, zatege: true }, { streha: { tip: 'uvuceni', napred: 1, pozadi: 1.5 } },
+    { streha: { tip: 'pojas', napred: 0.8, pozadi: 0.5 }, letve: true, kal: 1 },
+  ]) assert.ok(izracunajStatiku(paralelna({ width: 12, ...dodatak })).kontrole.ok, JSON.stringify(dodatak))
+  // Rešetka zakačena sa strane ukrućuje ram: manji moment u temelju i manje pomeranje od vetra
+  // (uz zatege; bez njih je po dužini hale stub i dalje konzola)
+  for (const dodatak of [{ zatege: true }, { rs: 1, zatege: true }, { rs: 2, letve: true, zatege: true }, { kal: 2, letve: true, zatege: true }]) {
+    const [vrh, strana] = [false, true].map((binderSaStrane) => izracunajStatiku(paralelna({ width: 12, binderSaStrane, ...dodatak })))
+    assert.ok(strana.kontrole.ok, JSON.stringify(dodatak))
+    assert.ok(strana.temelj.moment < vrh.temelj.moment && strana.ugibi.stub.mm < vrh.ugibi.stub.mm, JSON.stringify(dodatak))
+  }
+})
+
+test('paralelna rešetka: cena stubova po stvarnoj dužini', () => {
+  const [stub, b] = [STUBOVI_PO_DUZINI['4'][1], BINDERI_PARALELNI['12'][0]]
+  const { visa } = getVisineParalelne({ width: 12, height: 4 })
+  const visi = getStuboviZaDuzinu(visa, STUBOVI_PO_DUZINI)
+  assert.equal(visi, STUBOVI_PO_DUZINI['6'])
+  const r = izracunajKonstrukciju({ length: 20, width: 12, padKrova: 1, brojBindera: 6, stub, stubVisi: visi[1], binder: b, roznjaca: ROZNJACE['80x40']['2.8'], pricePerKg: 1.6, cenaMaterijalaPoKg: 0.93 })
+  blizu(r.ukupnaCenaStubova, 6 * (48 * 1.6 + 10) + 6 * (135 * 1.6 + 24))
+  blizu(r.ukupnaTezinaStubova, 6 * 48 + 6 * 135)
+  blizu(r.ukupnaCenaBindera, 6 * b.masa * 1.6)
+  const dugacak = getStubZaDuzinu(visi[1], 6.6, STUBOVI_PO_DUZINI)
+  blizu(dugacak.tezina, Math.ceil(kgPoMetruProfila('150x150', '4.8mm') * 6.6 * 1.05))
+  blizu(dugacak.dodatnaTezina, Math.round(kgPoMetruProfila('150x150', '4.8mm') * 2.4))
 })
