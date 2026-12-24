@@ -1525,6 +1525,7 @@ export default function Kalkulator() {
               zatege={zatege}
               zategaTip={zategaTip}
               streha={streha}
+              brojAnkerPloca={includeAnkerPloca ? calculations.brojAnkerisanih : 0}
               statikaUlaz={selectedStub && dostupniBinderi.length > 1 ? {
                 length,
                 width,

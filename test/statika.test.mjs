@@ -6,6 +6,7 @@ import { presekKutije } from '../lib/statika/preseci.js'
 import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, FY } from '../lib/statika/provera.js'
 import { udarniPritisak, skIzNadmorskeVisine } from '../lib/statika/opterecenja.js'
 import { izracunajStatiku } from '../lib/statika/index.js'
+import { getKomadiRoznjace, opisKomadaRoznjace } from '../lib/halaGeometrija.js'
 import { presekZatege } from '../lib/statika/model.js'
 import { STUBOVI_PO_DUZINI, BINDERI_PO_SIRINI, RESETKE } from '../data/konstrukcijaData.js'
 import {
@@ -131,4 +132,12 @@ test('zatege: Ø16 po navoju, cev 40x40x2.8 po punom preseku', () => {
   assert.ok(sipka.kontrole.ok && cev.kontrole.ok)
   const u = (r) => r.tabela.find((t) => t.grupa === 'zatega').vetar.u
   assert.ok(u(cev) < u(sipka))
+})
+
+test('rožnjače u komadima od 6 m', () => {
+  assert.deepEqual(getKomadiRoznjace(16).map((k) => k.do - k.od), [6, 6, 4])
+  assert.deepEqual(getKomadiRoznjace(12).map((k) => k.do - k.od), [6, 6])
+  assert.equal(opisKomadaRoznjace(16), '2 × 6 m + 1 × 4 m')
+  assert.equal(opisKomadaRoznjace(18), '3 × 6 m')
+  assert.equal(opisKomadaRoznjace(5), '1 × 5 m')
 })
