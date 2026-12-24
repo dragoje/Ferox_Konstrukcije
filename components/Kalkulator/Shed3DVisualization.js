@@ -142,7 +142,7 @@ function AnkerPloca({ position, size }) {
 }
 
 // Stub sa pločama; `position` je tačka na podu, a `height` cela visina sa obe ploče
-function Post({ position, height, size, unutraX = 0, unutraZ = 0, matice = false }) {
+function Post({ position, height, size, sizeZ = size, unutraX = 0, unutraZ = 0, matice = false }) {
   const [gornja, donja] = useMemo(() => {
     const ploce = getPloceStuba(size)
     return [
@@ -153,7 +153,7 @@ function Post({ position, height, size, unutraX = 0, unutraZ = 0, matice = false
   return (
     <group position={position}>
       <mesh position={[0, height / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[size, height - 2 * PLOCA_DEBLJINA, size]} />
+        <boxGeometry args={[size, height - 2 * PLOCA_DEBLJINA, sizeZ]} />
         <SteelMaterial color={VIS_COLORS.post} />
       </mesh>
       <mesh geometry={donja} position={[0, PLOCA_DEBLJINA / 2, 0]} castShadow receiveShadow>
@@ -620,6 +620,45 @@ function Beton({ length, width, providan = false }) {
   )
 }
 
+// Natpis FEROX KONSTRUKCIJE iz logoa (bez rešetke iznad), kao ispisan bojom po podu; čita se sa prednje strane
+const NATPIS = { odReda: 272, odnos: 797 / 272 } // redovi slike logo-providan.png (797 × 544)
+let natpisTekstura = null
+function useNatpisTekstura() {
+  const [tekstura, setTekstura] = useState(natpisTekstura)
+  const gl = useThree((s) => s.gl)
+  useEffect(() => {
+    let otkazano = false
+    if (!natpisTekstura) {
+      ucitajLogo().then((logo) => {
+        if (!logo) return
+        if (!natpisTekstura) {
+          const platno = document.createElement('canvas')
+          platno.width = 2048
+          platno.height = Math.round(2048 / NATPIS.odnos)
+          platno.getContext('2d').drawImage(logo, 0, NATPIS.odReda, 797, 272, 0, 0, platno.width, platno.height)
+          natpisTekstura = new THREE.CanvasTexture(platno)
+          natpisTekstura.colorSpace = THREE.SRGBColorSpace
+          natpisTekstura.anisotropy = gl.capabilities.getMaxAnisotropy()
+        }
+        if (!otkazano) setTekstura(natpisTekstura)
+      })
+    }
+    return () => { otkazano = true }
+  }, [gl])
+  return tekstura
+}
+
+function NatpisNaPodu({ position, sirina }) {
+  const tekstura = useNatpisTekstura()
+  if (!tekstura) return null
+  return (
+    <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} receiveShadow renderOrder={2}>
+      <planeGeometry args={[sirina, sirina / NATPIS.odnos]} />
+      <meshStandardMaterial map={tekstura} transparent opacity={0.55} roughness={1} metalness={0} depthWrite={false} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
+    </mesh>
+  )
+}
+
 function ShedStructure({
   length, width, height, padKrova, brojBindera, brojRoznjacaPoBinderu, binderProfili, stubTip, roznjacaTip,
   resetkeStrane = 0, resetkeOse = null, resetkaProfili = null, resetkaVisinaCm = 50, stubTipResetke = null,
@@ -630,7 +669,7 @@ function ShedStructure({
 
   const [stubSize] = parseProfileM(stubTip, [100, 100])
   const [stubSizeR] = parseProfileM(stubTipResetke || stubTip, [100, 100])
-  const [stubSizeK] = parseProfileM(stubTipKalkan || stubTip, [100, 100])
+  const [stubSizeK, stubSizeKZ] = parseProfileM(stubTipKalkan || stubTip, [100, 100])
   const [purlinH, purlinW] = parseProfileM(roznjacaTip, [60, 40])
 
   // Dimenzije hale su spoljne, pa su ose stubova uvučene za pola profila (kao na planu stubova)
@@ -653,7 +692,7 @@ function ShedStructure({
     zPozadi: pozadi.z,
   }
 
-  const poluStub = { napred: napred.profil / 2, pozadi: pozadi.profil / 2, kalkan: stubSizeK / 2 }
+  const poluStub = { napred: napred.profil / 2, pozadi: pozadi.profil / 2, kalkan: stubSizeKZ / 2 }
 
   const count = Math.max(0, brojBindera)
   const axisX = Array.from({ length: count }, (_, i) => (count > 1 ? ose.x((i * length) / (count - 1)) : 0))
@@ -699,7 +738,7 @@ function ShedStructure({
     }))),
     ...[[-1, kalkanskihPocetak], [1, kalkanskihKraj]].flatMap(([znak, broj]) => Array.from({ length: broj }, (_, k) => ({
       kljuc: `kalkan-${znak}-${k}`, position: [znak * (length / 2 - stubSizeK / 2), slabTopY, ose.z(((k + 1) * sirinaZidova) / (broj + 1))],
-      size: stubSizeK, unutraX: -znak, unutraZ: 0,
+      size: stubSizeK, sizeZ: stubSizeKZ, unutraX: -znak, unutraZ: 0,
     }))),
   ].sort((p, q) => p.position[0] - q.position[0] || p.position[2] - q.position[2])
   const redStuba = (i) => i / Math.max(1, stubovi.length - 1)
@@ -707,6 +746,14 @@ function ShedStructure({
   return (
     <MontazaKontekst.Provider value={montaza}>
       <Beton length={length} width={width} providan={ankerPloce} />
+      <NatpisNaPodu position={[0, slabTopY + 0.004, 0]} sirina={Math.min(length * 0.78, width * 0.62 * NATPIS.odnos)} />
+      {/* Pokrivena hala sakriva pod, pa natpis ide i ispred nje */}
+      {oblogaPrikaz && (
+        <NatpisNaPodu
+          position={[-length * 0.26, 0.006, width / 2 + getDimensionGap(length, width) + 1.1 + (length * 0.4) / NATPIS.odnos / 2]}
+          sirina={length * 0.4}
+        />
+      )}
 
       {ankerPloce && stubovi.map((st, i) => (
         <Deo key={`anker-${st.kljuc}`} faza="anker" red={redStuba(i)} pomak={[0, 1.5, 0]}>
@@ -715,7 +762,7 @@ function ShedStructure({
       ))}
       {stubovi.map((st, i) => (
         <Deo key={`stub-${st.kljuc}`} faza="stub" red={redStuba(i)} pomak={[0, 2.5, 0]}>
-          <Post position={st.position} height={height} size={st.size} unutraX={st.unutraX} unutraZ={st.unutraZ} matice={ankerPloce} />
+          <Post position={st.position} height={height} size={st.size} sizeZ={st.sizeZ} unutraX={st.unutraX} unutraZ={st.unutraZ} matice={ankerPloce} />
         </Deo>
       ))}
 
@@ -1063,16 +1110,12 @@ function ucitajLogo() {
   return logoSlika
 }
 
-// Bled logo preko sredine (vodeni žig) i mali u gornjem levom uglu
+// Mali logo u gornjem levom uglu slike; veliki natpis je na betonu, u samoj sceni (NatpisNaPodu)
 function drawLogo(ctx, logo, width, height) {
   const siroka = width > height
   const odnos = logo.naturalHeight / logo.naturalWidth
-  const zig = width * (siroka ? 0.42 : 0.62)
   ctx.save()
   ctx.imageSmoothingQuality = 'high'
-  ctx.globalAlpha = 0.11
-  ctx.drawImage(logo, (width - zig) / 2, (height - zig * odnos) / 2, zig, zig * odnos)
-  ctx.globalAlpha = 1
   const mali = siroka ? Math.min(width * 0.125, height * 0.2) : width * 0.22
   const ivica = Math.min(width, height) * 0.03
   ctx.drawImage(logo, ivica, ivica, mali, mali * odnos)

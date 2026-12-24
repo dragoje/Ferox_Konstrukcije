@@ -8,10 +8,11 @@ import { udarniPritisak, skIzNadmorskeVisine } from '../lib/statika/opterecenja.
 import { izracunajStatiku } from '../lib/statika/index.js'
 import { getKomadiRoznjace, opisKomadaRoznjace } from '../lib/halaGeometrija.js'
 import { presekZatege } from '../lib/statika/model.js'
-import { STUBOVI_PO_DUZINI, BINDERI_PO_SIRINI, RESETKE } from '../data/konstrukcijaData.js'
+import { STUBOVI_PO_DUZINI, STUBOVI_KALKAN_MANJI, BINDERI_PO_SIRINI, ROZNJACE, RESETKE } from '../data/konstrukcijaData.js'
 import {
   getLetveRaspored, getZategeRaspored, getResetkeRaspored, getResetkeDelovi, getStubLengthFromShedHeight, getSuggestedBrojBindera,
   getSuggestedStubIndex, getSuggestedStubKalkanIndex, getSuggestedTipRoznjace, getWidthCategory,
+  izracunajKonstrukciju, kgPoMetruProfila, TIPOVI_ZATEGA,
 } from '../lib/kalkulacija.js'
 
 const blizu = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol * Math.max(1e-12, Math.abs(b)), `${a} ≠ ${b}`)
@@ -140,4 +141,31 @@ test('rožnjače u komadima od 6 m', () => {
   assert.equal(opisKomadaRoznjace(16), '2 × 6 m + 1 × 4 m')
   assert.equal(opisKomadaRoznjace(18), '3 × 6 m')
   assert.equal(opisKomadaRoznjace(5), '1 × 5 m')
+})
+
+test('cena: zatege po kilogramu, manji kalkanski stubovi, bez zatega ista cena', () => {
+  const stub = STUBOVI_PO_DUZINI['4'][1]
+  const arg = { length: 20, width: 10, padKrova: 1, brojBindera: 6, stub, binder: BINDERI_PO_SIRINI['10'][0], roznjaca: ROZNJACE['80x40']['2.8'], pricePerKg: 1.6, cenaMaterijalaPoKg: 0.93 }
+  const bez = izracunajKonstrukciju(arg)
+  const sa = izracunajKonstrukciju({ ...arg, zategeMetara: 100, zategaKgPoM: TIPOVI_ZATEGA.fi16.kgPoM })
+  blizu(sa.ukupnaCenaZatega, 100 * 1.58 * 1.6)
+  blizu(sa.ukupnaCenaPreZaokruzivanja - bez.ukupnaCenaPreZaokruzivanja, sa.ukupnaCenaZatega)
+  blizu(sa.ukupnaTezina - bez.ukupnaTezina, 158)
+  for (const [duzina, lista] of Object.entries(STUBOVI_KALKAN_MANJI)) {
+    const L = Math.max(3, Number(duzina))
+    for (const s of lista) {
+      const teorija = kgPoMetruProfila(s.tip, s.debljina) * L
+      assert.ok(s.tezina >= teorija && s.tezina <= teorija * 1.05 + 1, `${duzina} ${s.tip}`)
+      const k = izracunajKonstrukciju({ ...arg, brojKalkanskih: 4, stubKalkan: s })
+      blizu(k.ukupnaCenaKalkanskih, 4 * (s.tezina * 1.6 + (s.dodatnaTezina || 0) * 0.93 + 10))
+    }
+  }
+})
+
+test('kalkanski stub 80x60 u statici: jača osa je upravno na zid', () => {
+  const r = izracunajStatiku({ ...hala({ length: 12, width: 6, height: 3, kal: 1, letve: true }), stubK: STUBOVI_KALKAN_MANJI['3'][0] })
+  assert.ok(r.kontrole.ok)
+  const st = r.model.stapovi.find((x) => x.grupa === 'kalkanski')
+  assert.deepEqual(st.visina, [1, 0, 0])
+  assert.ok(st.I1 > st.I2)
 })

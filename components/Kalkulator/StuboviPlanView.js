@@ -531,7 +531,7 @@ export default function StuboviPlanView({
             </div>
             <p className="mt-2 text-gray-600">STUB {stubSizeMm}x{stubSizeMm} mm</p>
             {kalkani.length > 0 && stubTipKalkan && parseStubSizeMm(stubTipKalkan) !== stubSizeMm && (
-              <p className="mt-1 text-gray-600">KALKANSKI {parseStubSizeMm(stubTipKalkan)}x{parseStubSizeMm(stubTipKalkan)} mm</p>
+              <p className="mt-1 text-gray-600">KALKANSKI {stubTipKalkan} mm</p>
             )}
             {stubSizeRMm !== stubSizeMm && (
               <p className="mt-1 text-gray-600">UZ REŠETKE {stubSizeRMm}x{stubSizeRMm} mm</p>

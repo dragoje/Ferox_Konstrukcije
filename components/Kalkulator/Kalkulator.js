@@ -10,6 +10,7 @@ import RasporedResetki from './RasporedResetki'
 import { Card, Field, OptionButtons, Stepper, SuggestedLegend, Collapsible, DodatneOpcije, CopyIcon, CheckIcon, DownloadIcon, PlusIcon } from './ui'
 import {
   STUBOVI_PO_DUZINI,
+  STUBOVI_KALKAN_MANJI,
   BINDERI_PO_SIRINI,
   ROZNJACE,
   RESETKE,
@@ -38,6 +39,7 @@ import {
   getSuggestedBrojRedova,
   getSuggestedTipLetve,
   OBLOGE,
+  izdrziVetar,
   MAX_RASPON_LETVE,
   ODMAK_LETVI,
   STREHA,
@@ -47,7 +49,7 @@ import {
 import { addProjekat } from '@/lib/projektiStorage'
 
 const DEFAULT_CENA_PO_KG = 1.6
-const DEFAULT_CENA_MATERIJALA_PO_KG = 0.85
+const DEFAULT_CENA_MATERIJALA_PO_KG = 0.93 // 109 din/kg, decembar 2026
 const DEFAULT_CENA_LETVI_PO_KG = 1.45
 const MAPS_LINK = 'https://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7'
 
@@ -344,9 +346,13 @@ export default function Kalkulator() {
   const kalkanskihPocetak = kalkani === 'pocetak' || kalkani === 'oba' ? kalkanskihPoStrani : 0
   const kalkanskihKraj = kalkani === 'kraj' || kalkani === 'oba' ? kalkanskihPoStrani : 0
   const razmakKalkanskih = sirinaZidova / (kalkanskihPoStrani + 1)
-  const suggestedStubKalkanIndex = getSuggestedStubKalkanIndex(dostupniStubovi, height, razmakKalkanskih)
-  const stubKalkanIdx = Math.min(stubKalkanIndex ?? suggestedStubKalkanIndex, Math.max(0, dostupniStubovi.length - 1))
-  const stubKalkan = dostupniStubovi[stubKalkanIdx] || null
+  // Manji profili su na početku liste i biraju se ručno; predlog je i dalje među običnim stubovima
+  const manjiKalkanski = (dostupniStubovi.length > 0 && STUBOVI_KALKAN_MANJI[stubDuzina]) || []
+  const stuboviZaKalkan = [...manjiKalkanski, ...dostupniStubovi]
+  const suggestedStubKalkanIndex = manjiKalkanski.length + getSuggestedStubKalkanIndex(dostupniStubovi, height, razmakKalkanskih)
+  const stubKalkanIdx = Math.min(stubKalkanIndex ?? suggestedStubKalkanIndex, Math.max(0, stuboviZaKalkan.length - 1))
+  const stubKalkan = stuboviZaKalkan[stubKalkanIdx] || null
+  const kalkanSlabZaVetar = stubKalkan && !izdrziVetar(stubKalkan.tip, stubKalkan.debljina, height, razmakKalkanskih)
   const ankerSrafDataKalkan = stubKalkan ? ANKER_SRAFO_CENA.find((item) => item.tip === stubKalkan.tip) || null : null
 
   // --- Letve za panel ili lim ---
@@ -385,7 +391,7 @@ export default function Kalkulator() {
     setBrojKalkanskihPoStrani(null)
   }
 
-  // --- Zatege u krst: samo prikaz i količina, nisu u ceni ---
+  // --- Zatege u krst: ulaze u cenu po kilogramu ---
   const zatege = imaZatege
     ? getZategeRaspored({
         length,
@@ -403,7 +409,6 @@ export default function Kalkulator() {
       })
     : null
   const zatega = TIPOVI_ZATEGA[zategaTip]
-  const zategeKg = zatege ? zatege.ukupnoMetara * zatega.kgPoM : 0
   // Polja koja su kod letvi ostavljena otvorena (vrata), a u njih je stavljen X
   const zategePrekoVrata = zatege && letve
     ? zatege.zidovi.flatMap((zid, z) =>
@@ -444,10 +449,14 @@ export default function Kalkulator() {
     letveMetara: letve?.ukupnoMetara || 0,
     cenaLetviPoKg,
     letveUCeni,
+    zategeMetara: zatege?.ukupnoMetara || 0,
+    zategaKgPoM: zatega.kgPoM,
     streha,
   })
   const imaKalkanske = calculations.brojKalkanskih > 0
   const imaLetvi = calculations.letveMetara > 0
+  const imaIzabranihZatega = zatege?.brojX > 0
+  const zategeOpis = `${zatega.naziv} ${zatega.opis}`
   const letveKolicina = `${calculations.letveMetara} m · ${sBrojem(calculations.letveSipki, ['šipka', 'šipke', 'šipki'])} od 6 m · ${formatKg(calculations.ukupnaTezinaLetvi)} kg`
   const resetkaData = RESETKE[resetkaNivo]
   const otpadMetara = 6 - parseFloat(stubDuzina)
@@ -628,6 +637,13 @@ export default function Kalkulator() {
         `Ukupna cena: ${calculations.ukupnaCenaKalkanskih.toFixed(2)}€`,
       ])
     }
+    if (imaIzabranihZatega) {
+      pdfOdeljak('Zatege u krst', [
+        `Tip: ${zategeOpis.replace('Ø', 'fi ').replace('š', 's')}, ${zatege.brojZatega} kom, ukupno ${zatege.ukupnoMetara} m`,
+        `Ukupna težina: ${calculations.ukupnaTezinaZatega.toFixed(2)}kg`,
+        `Ukupna cena: ${calculations.ukupnaCenaZatega.toFixed(2)}€`,
+      ])
+    }
     if (imaLetvi) {
       pdfOdeljak(`Letve za ${OBLOGE[obloga].naziv}`, [
         `Tip: ${izabranaLetva} x 2.8mm, redova: ${brojRedova}, ukupno ${calculations.letveMetara} m`,
@@ -671,6 +687,7 @@ export default function Kalkulator() {
       ponudaText += `Rešetkasti nosači: ${resetkaData.profili[0].tip} x ${resetkaData.profili[0].debljina}, visina ${resetkaVisina} cm\n`
     }
     if (imaKalkanske) ponudaText += `Kalkanski stubovi: ${stubOpis(stubKalkan)}\n`
+    if (imaIzabranihZatega) ponudaText += `Zatege: ${zategeOpis}\n`
     if (imaLetvi && letveUCeni) ponudaText += `Letve za ${OBLOGE[obloga].naziv}: ${izabranaLetva} x 2.8mm\n`
 
     const stuboviTekst = sBrojem(calculations.brojStubova, ['stub', 'stuba', 'stubova'])
@@ -688,6 +705,7 @@ export default function Kalkulator() {
       const gde = kalkani === 'oba' ? `(po ${kalkanskihPoStrani} na početku i na kraju hale)` : kalkani === 'pocetak' ? 'na početku hale' : 'na kraju hale'
       ponudaText += `Uz to ${calculations.brojKalkanskih === 1 ? 'ide' : 'idu'} i ${sBrojem(calculations.brojKalkanskih, ['kalkanski stub', 'kalkanska stuba', 'kalkanskih stubova'])} ${gde}.\n\n`
     }
+    if (imaIzabranihZatega) ponudaText += `Za ukrućenje ${zatege.brojX % 10 === 1 && zatege.brojX % 100 !== 11 ? 'ide' : 'idu'} i zatege u krst (X), ukupno ${zatege.brojZatega} kom.\n\n`
     if (imaLetvi && letveUCeni) {
       const otvorena = opisOtvorenihPolja(letve.zidovi)
       ponudaText += `Na zidovima su letve za postavljanje ${obloga === 'panel' ? 'panela' : 'lima'}, u ${sBrojem(brojRedova, ['red', 'reda', 'redova'])} po visini.${otvorena ? ` Otvoreno ostaje: ${otvorena}.` : ''} ${obloga === 'panel' ? 'Paneli nisu uključeni' : 'Lim nije uključen'} u cenu.\n\n`
@@ -803,7 +821,7 @@ export default function Kalkulator() {
             otvorenaPolja: opisOtvorenihPolja(letve.zidovi) || null,
           }
         : null,
-      zatege: zatege?.brojX > 0 ? { profil: `${zatega.naziv} ${zatega.opis}`, brojX: zatege.brojX, komada: zatege.brojZatega, metara: zatege.ukupnoMetara } : null,
+      zatege: zatege?.brojX > 0 ? { profil: `${zatega.naziv} ${zatega.opis}`, brojX: zatege.brojX, komada: zatege.brojZatega, metara: zatege.ukupnoMetara, uCeni: true, cena: calculations.ukupnaCenaZatega, tezina: calculations.ukupnaTezinaZatega } : null,
       cenaLetvi: calculations.ukupnaCenaLetvi,
       ukupnaTezinaLetvi: calculations.ukupnaTezinaLetvi,
     }
@@ -1187,7 +1205,7 @@ export default function Kalkulator() {
                         ariaLabel="Profil kalkanskih stubova"
                         value={stubKalkanIdx}
                         onChange={setStubKalkanIndex}
-                        options={dostupniStubovi.map((stub, index) => ({
+                        options={stuboviZaKalkan.map((stub, index) => ({
                           value: index,
                           label: stub.tip,
                           sub: stub.debljina,
@@ -1197,6 +1215,11 @@ export default function Kalkulator() {
                       <p className="mt-1.5 text-xs text-gray-500">
                         {calculations.brojKalkanskih} kom · {calculations.tezinaKalkanskog} kg po stubu · ne nose krov, pa je predlog prema vetru na zid
                       </p>
+                      {kalkanSlabZaVetar && (
+                        <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
+                          {stubOpis(stubKalkan)} je slab za vetar kad je kalkan zatvoren, za ovu visinu i razmak. Uzmite predloženi profil ili dodajte još jedan stub.
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1299,7 +1322,7 @@ export default function Kalkulator() {
                 )}
               </Field>
 
-              <Field label="Zatege u krst (X)" hint={imaZatege ? null : 'Ukrućenje u krovu, na dužim stranama i na kalkanima. Nije u ceni.'}>
+              <Field label="Zatege u krst (X)" hint={imaZatege ? null : 'Ukrućenje u krovu, na dužim stranama i na kalkanima. Računa se po kilogramu.'}>
                 <OptionButtons
                   ariaLabel="Zatege u krst"
                   value={imaZatege}
@@ -1342,9 +1365,9 @@ export default function Kalkulator() {
                       </p>
                     )}
                     <div className="rounded-lg border border-gray-300 bg-white p-3">
-                      <p className="text-xs font-medium text-gray-600">Ukupno zatega {zatega.naziv} · nisu u ceni</p>
-                      <p className="mt-0.5 text-lg font-bold tabular-nums text-gray-900">{zatege.ukupnoMetara} m · {formatKg(zategeKg)} kg</p>
-                      <p className="text-sm tabular-nums text-gray-700">{zatege.brojX} × X = {zatege.brojZatega} kom</p>
+                      <p className="text-xs font-medium text-gray-600">Ukupno zatega {zatega.naziv} · u ceni po {pricePerKg.toFixed(2)} €/kg</p>
+                      <p className="mt-0.5 text-lg font-bold tabular-nums text-gray-900">{formatPrice(calculations.ukupnaCenaZatega)} €</p>
+                      <p className="text-sm tabular-nums text-gray-700">{zatege.brojX} × X = {zatege.brojZatega} kom · {zatege.ukupnoMetara} m · {formatKg(calculations.ukupnaTezinaZatega)} kg</p>
                     </div>
                   </div>
                 )}
@@ -1400,6 +1423,13 @@ export default function Kalkulator() {
                     value={calculations.ukupnaCenaKalkanskih}
                   />
                 )}
+                {imaIzabranihZatega && (
+                  <CostRow
+                    label="Zatege u krst"
+                    detail={`${zatege.brojX} × X · ${zatega.naziv} · ${zatege.ukupnoMetara} m · ${formatKg(calculations.ukupnaTezinaZatega)} kg`}
+                    value={calculations.ukupnaCenaZatega}
+                  />
+                )}
                 {imaLetvi && letveUCeni && (
                   <CostRow
                     label={`Letve za ${OBLOGE[obloga].naziv}`}
@@ -1420,13 +1450,6 @@ export default function Kalkulator() {
                 <div className="mt-3 rounded-md bg-gray-50 px-2.5 py-2 text-xs text-gray-600">
                   <p className="font-medium text-gray-900">Letve {izabranaLetva} × 2.8mm · nisu u ceni</p>
                   <p className="mt-0.5 tabular-nums">{letveKolicina}</p>
-                </div>
-              )}
-
-              {zatege?.brojX > 0 && (
-                <div className="mt-2 rounded-md bg-gray-50 px-2.5 py-2 text-xs text-gray-600">
-                  <p className="font-medium text-gray-900">Zatege {zatega.naziv} u krst · nisu u ceni</p>
-                  <p className="mt-0.5 tabular-nums">{zatege.brojX} × X · {zatege.brojZatega} kom · {zatege.ukupnoMetara} m · {formatKg(zategeKg)} kg</p>
                 </div>
               )}
 
@@ -1608,7 +1631,7 @@ export default function Kalkulator() {
                   value={pricePerKg}
                   onChange={(e) => setPricePerKg(parseFloat(e.target.value) || 0)}
                 />
-                <span className="mt-1 text-xs font-normal text-gray-500">Za stubove i bindere (podrazumevano {DEFAULT_CENA_PO_KG})</span>
+                <span className="mt-1 text-xs font-normal text-gray-500">Za stubove, bindere i zatege (podrazumevano {DEFAULT_CENA_PO_KG})</span>
               </label>
               <label className="flex flex-col text-sm font-medium text-gray-700">
                 Nabavna cena gvožđa (€/kg)

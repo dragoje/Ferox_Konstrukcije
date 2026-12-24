@@ -691,7 +691,7 @@ export default function Projekti() {
                       {detaljiProjekat.detalji.streha && <li>Streha: {detaljiProjekat.detalji.streha}</li>}
                       {detaljiProjekat.detalji.zatege && (
                         <li>
-                          Zatege u krst{detaljiProjekat.detalji.zatege.profil ? ` (${detaljiProjekat.detalji.zatege.profil})` : ''}: {detaljiProjekat.detalji.zatege.brojX} × X, {detaljiProjekat.detalji.zatege.komada} kom, {detaljiProjekat.detalji.zatege.metara} m (nisu u ceni)
+                          Zatege u krst{detaljiProjekat.detalji.zatege.profil ? ` (${detaljiProjekat.detalji.zatege.profil})` : ''}: {detaljiProjekat.detalji.zatege.brojX} × X, {detaljiProjekat.detalji.zatege.komada} kom, {detaljiProjekat.detalji.zatege.metara} m{!detaljiProjekat.detalji.zatege.uCeni && ' (nisu u ceni)'}
                         </li>
                       )}
                       {detaljiProjekat.detalji.letve && (
@@ -719,6 +719,9 @@ export default function Projekti() {
                       {detaljiProjekat.detalji.letve?.uCeni && (
                         <li>Letve za zidove: {formatPrice(detaljiProjekat.detalji.cenaLetvi)} €</li>
                       )}
+                      {detaljiProjekat.detalji.zatege?.uCeni && (
+                        <li>Zatege: {formatPrice(detaljiProjekat.detalji.zatege.cena)} €</li>
+                      )}
                       {detaljiProjekat.detalji.includeAnkerPloca && (
                         <li>Anker ploče: {formatPrice(detaljiProjekat.detalji.ukupnaCenaAnkerPloca)} €</li>
                       )}
@@ -741,6 +744,9 @@ export default function Projekti() {
                       )}
                       {detaljiProjekat.detalji.letve && (
                         <li>Letve za zidove: {formatPrice(detaljiProjekat.detalji.ukupnaTezinaLetvi)} kg{!detaljiProjekat.detalji.letve.uCeni && ' (nije u zbiru)'}</li>
+                      )}
+                      {detaljiProjekat.detalji.zatege?.uCeni && (
+                        <li>Zatege: {formatPrice(detaljiProjekat.detalji.zatege.tezina)} kg</li>
                       )}
                       <li className="font-medium pt-1">Ukupna težina: {formatPrice(detaljiProjekat.detalji.ukupnaTezina)} kg</li>
                     </ul>

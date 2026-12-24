@@ -10,7 +10,7 @@
  *   tezina   = kg/m × dužina stuba, zaokruženo naviše (upisane vrednosti su 0–5 % iznad teorije)
  *              stub od 2,5 m se računa kao stub od 3 m (pola šipke od 6 m)
  *   dodatnaTezina = otpad od šipke od 6 m: stub 4,5 m → 1,5 m otpada, stub 5 m → 1 m otpada;
- *              računa se samo kad je čekirano "Uračunaj otpad", po nabavnoj ceni gvožđa (0,85 €/kg)
+ *              računa se samo kad je čekirano "Uračunaj otpad", po nabavnoj ceni gvožđa (0,93 €/kg = 109 din/kg, decembar 2026)
  *   ploca    = cena ploče u €, zavisi samo od veličine: 100x100 = 10, 120x120 = 15, 150x150 = 24
  *   cena stuba = tezina × cena po kg + dodatnaTezina × cena materijala po kg + ploca
  *   predlozeno: true → opcija koja se automatski bira za tu visinu
@@ -32,6 +32,10 @@
  *   cena = masa × cena po kg. Ovo je PROCENA: uporedite sa stvarnom masom neke urađene rešetke.
  *
  * KALKANSKI STUBOVI: isto kao STUBOVI (tezina × cena po kg + otpad + ploca), profil se bira posebno
+ *   manji profili (80x60, 80x80) su samo za kalkan: tezina = kg/m × dužina × 1,05, naviše; ploča i ankeri kao za 100x100
+ *
+ * ZATEGE U KRST
+ *   cena = metara × kg/m (Ø16 = 1,58 kg/m, cev iz formule) × cena po kg
  *
  * LETVE ZA PANEL ILI LIM
  *   cena = metara × kg/m (masa iz ROZNJACE) × cena letvi po kg (podrazumevano 1,45 €/kg: samo čišćenje i farbanje)
@@ -87,6 +91,40 @@ export const STUBOVI_PO_DUZINI = {
     { tip: '120x120', debljina: '5.6mm', tezina: 120, ploca: 15 },
     { tip: '150x150', debljina: '4.8mm', tezina: 135, ploca: 24, predlozeno: true },
     { tip: '150x150', debljina: '5.8mm', tezina: 160, ploca: 24 },
+  ],
+}
+
+// --- Manji profili samo za kalkanske stubove (80x60 stoji sa 80 mm upravno na zid) --- // novo
+export const STUBOVI_KALKAN_MANJI = {
+  '2.5': [
+    { tip: '80x60', debljina: '2.8mm', tezina: 19, ploca: 10 },
+    { tip: '80x80', debljina: '2.8mm', tezina: 22, ploca: 10 },
+    { tip: '80x80', debljina: '3.8mm', tezina: 29, ploca: 10 },
+  ],
+  '3': [
+    { tip: '80x60', debljina: '2.8mm', tezina: 19, ploca: 10 },
+    { tip: '80x80', debljina: '2.8mm', tezina: 22, ploca: 10 },
+    { tip: '80x80', debljina: '3.8mm', tezina: 29, ploca: 10 },
+  ],
+  '4': [
+    { tip: '80x60', debljina: '2.8mm', tezina: 25, ploca: 10 },
+    { tip: '80x80', debljina: '2.8mm', tezina: 29, ploca: 10 },
+    { tip: '80x80', debljina: '3.8mm', tezina: 39, ploca: 10 },
+  ],
+  '4.5': [
+    { tip: '80x60', debljina: '2.8mm', tezina: 28, dodatnaTezina: 9, ploca: 10 },
+    { tip: '80x80', debljina: '2.8mm', tezina: 33, dodatnaTezina: 11, ploca: 10 },
+    { tip: '80x80', debljina: '3.8mm', tezina: 43, dodatnaTezina: 14, ploca: 10 },
+  ],
+  '5': [
+    { tip: '80x60', debljina: '2.8mm', tezina: 32, dodatnaTezina: 6, ploca: 10 },
+    { tip: '80x80', debljina: '2.8mm', tezina: 36, dodatnaTezina: 7, ploca: 10 },
+    { tip: '80x80', debljina: '3.8mm', tezina: 48, dodatnaTezina: 10, ploca: 10 },
+  ],
+  '6': [
+    { tip: '80x60', debljina: '2.8mm', tezina: 38, ploca: 10 },
+    { tip: '80x80', debljina: '2.8mm', tezina: 43, ploca: 10 },
+    { tip: '80x80', debljina: '3.8mm', tezina: 58, ploca: 10 },
   ],
 }
 
@@ -396,6 +434,8 @@ export const ROZNJACE = {
 
 // --- Cene anker ploča po dimenzijama stubova ---
 export const ANKER_PLOCA_CENA = {
+  '80x60': 17, // € // novo, kao za 100x100
+  '80x80': 17, // € // novo, kao za 100x100
   '100x100': 17, // €
   '120x120': 20, // €
   '150x150': 30  // €
@@ -404,6 +444,8 @@ export const ANKER_PLOCA_CENA = {
 export const ANKER_PLOCA_OPIS = 'Navoj M18 8,8 kvalitet, 30cm dužina'
 
 export const ANKER_SRAFO_CENA = [
+  { tip: '80x60', debljina: '16mm', duzina: '300mm', cena: 10 }, // novo
+  { tip: '80x80', debljina: '16mm', duzina: '300mm', cena: 10 }, // novo
   { tip: '100x100', debljina: '16mm', duzina: '300mm', cena: 10 },
   { tip: '120x120', debljina: '16mm', duzina: '300mm', cena: 14 },
   { tip: '150x150', debljina: '20mm', duzina: '300mm', cena: 20 },
