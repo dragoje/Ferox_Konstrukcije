@@ -13,6 +13,7 @@ import {
   STUBOVI_KALKAN_MANJI,
   BINDERI_PO_SIRINI,
   BINDERI_PARALELNI,
+  POJAS_NA_VRHU_STUBA,
   ROZNJACE,
   RESETKE,
   RESETKA_VISINA,
@@ -24,6 +25,7 @@ import {
 import {
   izracunajKonstrukciju,
   getStubLengthFromShedHeight,
+  getBinderSaDodatkom,
   getWidthCategory,
   getStubZaDuzinu,
   getStuboviZaDuzinu,
@@ -299,13 +301,16 @@ export default function Kalkulator() {
   const suggestedBinderTip = paralelniBinderi ? 'paralelna' : 'trougao'
   const paralelna = Boolean(paralelniBinderi) && (binderTip ?? suggestedBinderTip) === 'paralelna'
   const binderVarijante = (paralelna ? paralelniBinderi : BINDERI_PO_SIRINI[widthCategory]) || []
-  const binderData = binderVarijante[Math.min(binderNivo, binderVarijante.length - 1)] || null
+  // Rešetka zakačena sa strane: stub ide do gornjeg pojasa, pa je duži od svetle visine
+  const saStrane = paralelna && vezaBindera === 'strana' && !(strehaStrane !== 'bez' && strehaTip === 'uvuceni')
+  const binderData = getBinderSaDodatkom(
+    binderVarijante[Math.min(binderNivo, binderVarijante.length - 1)] || null,
+    paralelna && !saStrane ? POJAS_NA_VRHU_STUBA[widthCategory] : 0
+  )
   const dostupniBinderi = binderData?.profili || []
   const binderVisinaCm = paralelna ? binderData.visina : null
 
   // --- Stubovi ---
-  // Rešetka zakačena sa strane: stub ide do gornjeg pojasa, pa je duži od svetle visine
-  const saStrane = paralelna && vezaBindera === 'strana' && !(strehaStrane !== 'bez' && strehaTip === 'uvuceni')
   const dodatakStuba = saStrane ? binderVisinaCm / 100 - parseInt(dostupniBinderi[0].tip, 10) / 1000 / Math.cos((PAD_KROVA_STEPENI[1] * Math.PI) / 180) : 0
   const visinaNizih = height + dodatakStuba
   const stubDuzina = getStubLengthFromShedHeight(visinaNizih)

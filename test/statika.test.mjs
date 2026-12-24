@@ -228,3 +228,26 @@ test('paralelna rešetka: cena stubova po stvarnoj dužini', () => {
   blizu(dugacak.tezina, Math.ceil(kgPoMetruProfila('150x150', '4.8mm') * 6.6 * 1.05))
   blizu(dugacak.dodatnaTezina, Math.round(kgPoMetruProfila('150x150', '4.8mm') * 2.4))
 })
+
+test('binder iz dva dela: metri pojasa pokrivaju sečenje iz šipki od 6 m', () => {
+  const [SIPKA, REZ, PLOCA] = [6, 0.004, 0.01] // rez testere; čeona ploča na spoju dve polovine
+  // Svaka polovina pojasa = cela šipka + dopuna; dopune se slažu u što manje šipki. Vraća broj šipki za celu halu.
+  const brojSipki = (polovine) => {
+    const dopune = polovine.filter((l) => l > SIPKA).map((l) => l - SIPKA + REZ)
+    const slozi = (red) => red.reduce((sipke, d) => {
+      const k = sipke.findIndex((s) => s + d <= SIPKA + REZ)
+      return k < 0 ? [...sipke, d] : sipke.map((s, i) => (i === k ? s + d : s))
+    }, []).length
+    return polovine.length + Math.min(slozi([...dopune].sort((x, y) => x - y)), slozi([...dopune].sort((x, y) => y - x)))
+  }
+  const cos = (st) => Math.cos((st * Math.PI) / 180)
+  for (const [katalog, st, donji] of [[BINDERI_PO_SIRINI, 10, (w) => w / 2], [BINDERI_PARALELNI, 8.5, (w) => (w - 0.24) / 2 / cos(8.5)]]) {
+    for (let w = 10; w <= 17; w++) {
+      const polovine = [w / 2 / cos(st), donji(w)].map((l) => l - PLOCA)
+      for (const v of katalog[w]) for (const n of [4, 5, 6]) {
+        const metara = (brojSipki(Array.from({ length: n }, () => [...polovine, ...polovine]).flat()) * SIPKA) / n
+        assert.ok(v.profili[0].duzina >= metara - 0.01 && v.profili[0].duzina - metara <= 2.01, `${w} m, ${n} bindera: treba ${metara}`)
+      }
+    }
+  }
+})

@@ -132,6 +132,13 @@ export const STUBOVI_KALKAN_MANJI = {
 }
 
 // --- Podaci bindera - po širini, varijante od najslabije ka najjačoj ---
+/*
+ * Od 10 m širine binder se pravi iz dva dela, pa je svaki pojas polovine (preko 6 m) jedna cela šipka i dopuna.
+ * Metri pojasa su kupljene šipke za celu halu podeljene na bindere: iz jedne šipke ide onoliko dopuna koliko stane,
+ * a ostatak kraći od 2 m je otpad koji se plaća. Ispuna je isto sečena iz šipki od 6 m za celu halu;
+ * kod dva dela na slemenu su dve vertikale (po jedna na svakoj polovini).
+ *   13 m: 24 + 3   15 m: 24 + 8   17 m: 24 + 12 (po dve dopune iz šipke, otpad 1,0 i 0,7 m)
+ */
 export const BINDERI_PO_SIRINI = {
   '5': [
     {
@@ -313,53 +320,53 @@ export const BINDERI_PO_SIRINI = {
       masa: 275,
       profili: [
         { tip: '80x80', debljina: '3.8mm', duzina: 24 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 18 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 17 },
       ],
       roznjace: { '1': 12, '2': 12 },
     },
     {
       nosivost: 'Veća',
-      masa: 325,
+      masa: 320,
       profili: [
         { tip: '100x80', debljina: '3.8mm', duzina: 24 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 18 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 17 },
       ],
       roznjace: { '1': 12, '2': 12 },
     },
     {
       nosivost: 'Najveća',
-      masa: 355,
+      masa: 350,
       profili: [
         { tip: '120x80', debljina: '3.8mm', duzina: 24 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 18 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 17 },
       ],
       roznjace: { '1': 12, '2': 12 },
     },
   ],
-  '12': [ // ispravljeno: ranije 26 i 16 m, bez otpada (285, 320, 370 kg)
+  '12': [ // ispuna ispravljena: ranije 16 m (285, 320, 370 kg)
     {
       nosivost: 'Standardna',
-      masa: 330,
+      masa: 325,
       profili: [
-        { tip: '80x80', debljina: '3.8mm', duzina: 27 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 20 },
+        { tip: '80x80', debljina: '3.8mm', duzina: 26 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 21 },
       ],
       roznjace: { '1': 13, '2': 14 },
     },
     {
       nosivost: 'Veća',
-      masa: 365,
+      masa: 360,
       profili: [
-        { tip: '100x80', debljina: '3.8mm', duzina: 27 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 20 },
+        { tip: '100x80', debljina: '3.8mm', duzina: 26 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 21 },
       ],
       roznjace: { '1': 13, '2': 14 },
     },
     {
       nosivost: 'Najveća',
-      masa: 420,
+      masa: 410,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 27 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 26 },
         { tip: '50x50', debljina: '3.8mm', duzina: 20 },
       ],
       roznjace: { '1': 13, '2': 14 },
@@ -368,28 +375,28 @@ export const BINDERI_PO_SIRINI = {
   '13': [ // novo
     {
       nosivost: 'Standardna',
-      masa: 395,
+      masa: 375,
       profili: [
-        { tip: '100x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 20 },
+        { tip: '100x80', debljina: '3.8mm', duzina: 27 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 22 },
       ],
       roznjace: { '1': 14, '2': 14 },
     },
     {
       nosivost: 'Veća',
-      masa: 450,
+      masa: 430,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 27 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 22 },
       ],
       roznjace: { '1': 14, '2': 14 },
     },
     {
       nosivost: 'Najveća',
-      masa: 540,
+      masa: 510,
       profili: [
-        { tip: '120x80', debljina: '4.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
+        { tip: '120x80', debljina: '4.8mm', duzina: 27 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 22 },
       ],
       roznjace: { '1': 14, '2': 14 },
     },
@@ -397,28 +404,28 @@ export const BINDERI_PO_SIRINI = {
   '14': [
     {
       nosivost: 'Standardna',
-      masa: 450,
+      masa: 490,
       profili: [
         { tip: '120x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
       ],
       roznjace: { '1': 16, '2': 16 },
     },
     { // novo
       nosivost: 'Veća',
-      masa: 540,
+      masa: 575,
       profili: [
         { tip: '120x80', debljina: '4.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
       ],
       roznjace: { '1': 16, '2': 16 },
     },
     { // novo
       nosivost: 'Najveća',
-      masa: 580,
+      masa: 620,
       profili: [
         { tip: '140x80', debljina: '4.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 20 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
       ],
       roznjace: { '1': 16, '2': 16 },
     },
@@ -428,8 +435,8 @@ export const BINDERI_PO_SIRINI = {
       nosivost: 'Standardna',
       masa: 520,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 33 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
       ],
       roznjace: { '1': 17, '2': 16 },
     },
@@ -437,17 +444,17 @@ export const BINDERI_PO_SIRINI = {
       nosivost: 'Veća',
       masa: 615,
       profili: [
-        { tip: '120x80', debljina: '4.8mm', duzina: 33 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
+        { tip: '120x80', debljina: '4.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
       ],
       roznjace: { '1': 17, '2': 16 },
     },
     {
       nosivost: 'Najveća',
-      masa: 665,
+      masa: 660,
       profili: [
-        { tip: '140x80', debljina: '4.8mm', duzina: 33 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
+        { tip: '140x80', debljina: '4.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
       ],
       roznjace: { '1': 17, '2': 16 },
     },
@@ -455,28 +462,28 @@ export const BINDERI_PO_SIRINI = {
   '16': [
     {
       nosivost: 'Standardna',
-      masa: 560,
+      masa: 590,
       profili: [
         { tip: '120x80', debljina: '3.8mm', duzina: 36 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
       ],
       roznjace: { '1': 18, '2': 18 },
     },
     { // novo
       nosivost: 'Veća',
-      masa: 665,
+      masa: 695,
       profili: [
         { tip: '120x80', debljina: '4.8mm', duzina: 36 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
       ],
       roznjace: { '1': 18, '2': 18 },
     },
     { // novo
       nosivost: 'Najveća',
-      masa: 720,
+      masa: 745,
       profili: [
         { tip: '140x80', debljina: '4.8mm', duzina: 36 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 28 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
       ],
       roznjace: { '1': 18, '2': 18 },
     },
@@ -484,28 +491,28 @@ export const BINDERI_PO_SIRINI = {
   '17': [ // novo
     {
       nosivost: 'Standardna',
-      masa: 625,
+      masa: 600,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 39 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 34 },
       ],
       roznjace: { '1': 19, '2': 18 },
     },
     {
       nosivost: 'Veća',
-      masa: 735,
+      masa: 705,
       profili: [
-        { tip: '120x80', debljina: '4.8mm', duzina: 39 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
+        { tip: '120x80', debljina: '4.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 34 },
       ],
       roznjace: { '1': 19, '2': 18 },
     },
     {
       nosivost: 'Najveća',
-      masa: 795,
+      masa: 760,
       profili: [
-        { tip: '140x80', debljina: '4.8mm', duzina: 39 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
+        { tip: '140x80', debljina: '4.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 34 },
       ],
       roznjace: { '1': 19, '2': 18 },
     },
@@ -513,28 +520,28 @@ export const BINDERI_PO_SIRINI = {
   '18': [ // novo
     {
       nosivost: 'Standardna',
-      masa: 645,
+      masa: 665,
       profili: [
         { tip: '120x80', debljina: '3.8mm', duzina: 39 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 39 },
       ],
       roznjace: { '1': 20, '2': 20 },
     },
     {
       nosivost: 'Veća',
-      masa: 760,
+      masa: 775,
       profili: [
         { tip: '120x80', debljina: '4.8mm', duzina: 39 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 39 },
       ],
       roznjace: { '1': 20, '2': 20 },
     },
     {
       nosivost: 'Najveća',
-      masa: 815,
+      masa: 835,
       profili: [
         { tip: '140x80', debljina: '4.8mm', duzina: 39 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 36 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 39 },
       ],
       roznjace: { '1': 20, '2': 20 },
     },
@@ -544,7 +551,7 @@ export const BINDERI_PO_SIRINI = {
 // --- Paralelne rešetke na jednu vodu, od 9 m širine --- // novo, decembar 2026, statičkim proračunom
 /*
  * Oba pojasa prate pad krova (8,5°), a stubovi na višoj strani su duži. visina = uspravno spolja do spolja, u cm (oko 1/14 širine).
- *   pojas  = 2 × kosina + krajnje vertikale, naviše na pola šipke od 6 m;  ispuna = cik-cak dijagonale + 5 % otpada
+ *   pojas  = kupljene šipke po binderu kad je rešetka zakačena sa strane stuba (od 10 m iz dva dela, kao gore);  ispuna = cik-cak dijagonale, sečene iz šipki od 6 m
  *   nosivost: sve podnose bar 1,5 kN/m² snega (na tlu) i vetar 23 m/s na razmaku bindera 4 m; veća i najveća 1,75–2,5 kN/m²
  */
 export const BINDERI_PARALELNI = {
@@ -604,10 +611,10 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Najveća',
       visina: 70,
-      masa: 325,
+      masa: 320,
       profili: [
         { tip: '100x80', debljina: '3.8mm', duzina: 24 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 18 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 17 },
       ],
       roznjace: { '1': 11 },
     },
@@ -616,10 +623,10 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 80,
-      masa: 290,
+      masa: 285,
       profili: [
         { tip: '80x80', debljina: '3.8mm', duzina: 24 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 22 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 21 },
       ],
       roznjace: { '1': 12 },
     },
@@ -648,19 +655,19 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 80,
-      masa: 325,
+      masa: 310,
       profili: [
-        { tip: '80x80', debljina: '3.8mm', duzina: 27 },
-        { tip: '40x40', debljina: '2.8mm', duzina: 24 },
+        { tip: '80x80', debljina: '3.8mm', duzina: 26 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 23 },
       ],
       roznjace: { '1': 13 },
     },
     {
       nosivost: 'Veća',
       visina: 80,
-      masa: 375,
+      masa: 360,
       profili: [
-        { tip: '100x80', debljina: '3.8mm', duzina: 27 },
+        { tip: '100x80', debljina: '3.8mm', duzina: 26 },
         { tip: '40x40', debljina: '3.8mm', duzina: 22 },
       ],
       roznjace: { '1': 13 },
@@ -668,10 +675,10 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Najveća',
       visina: 80,
-      masa: 430,
+      masa: 415,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 27 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 22 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 26 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 21 },
       ],
       roznjace: { '1': 13 },
     },
@@ -680,30 +687,30 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 90,
-      masa: 420,
+      masa: 395,
       profili: [
-        { tip: '100x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 26 },
+        { tip: '100x80', debljina: '3.8mm', duzina: 27 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 27 },
       ],
       roznjace: { '1': 14 },
     },
     {
       nosivost: 'Veća',
       visina: 90,
-      masa: 490,
+      masa: 460,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 27 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 27 },
       ],
       roznjace: { '1': 14 },
     },
     {
       nosivost: 'Najveća',
       visina: 90,
-      masa: 575,
+      masa: 535,
       profili: [
-        { tip: '120x80', debljina: '4.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 26 },
+        { tip: '120x80', debljina: '4.8mm', duzina: 27 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 27 },
       ],
       roznjace: { '1': 14 },
     },
@@ -712,30 +719,30 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 100,
-      masa: 445,
+      masa: 450,
       profili: [
         { tip: '100x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '40x40', debljina: '3.8mm', duzina: 32 },
+        { tip: '40x40', debljina: '3.8mm', duzina: 33 },
       ],
       roznjace: { '1': 16 },
     },
     {
       nosivost: 'Veća',
       visina: 100,
-      masa: 520,
+      masa: 510,
       profili: [
         { tip: '120x80', debljina: '3.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 30 },
       ],
       roznjace: { '1': 16 },
     },
     {
       nosivost: 'Najveća',
       visina: 100,
-      masa: 605,
+      masa: 595,
       profili: [
         { tip: '120x80', debljina: '4.8mm', duzina: 30 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 30 },
       ],
       roznjace: { '1': 16 },
     },
@@ -744,30 +751,30 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 100,
-      masa: 565,
+      masa: 550,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 33 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 34 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 33 },
       ],
       roznjace: { '1': 17 },
     },
     {
       nosivost: 'Veća',
       visina: 100,
-      masa: 660,
+      masa: 640,
       profili: [
-        { tip: '120x80', debljina: '4.8mm', duzina: 33 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 34 },
+        { tip: '120x80', debljina: '4.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 33 },
       ],
       roznjace: { '1': 17 },
     },
     {
       nosivost: 'Najveća',
       visina: 100,
-      masa: 710,
+      masa: 685,
       profili: [
-        { tip: '140x80', debljina: '4.8mm', duzina: 33 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 34 },
+        { tip: '140x80', debljina: '4.8mm', duzina: 32 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 32 },
       ],
       roznjace: { '1': 17 },
     },
@@ -776,9 +783,9 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 120,
-      masa: 655,
+      masa: 645,
       profili: [
-        { tip: '120x80', debljina: '3.8mm', duzina: 36 },
+        { tip: '120x80', debljina: '3.8mm', duzina: 35 },
         { tip: '50x50', debljina: '3.8mm', duzina: 44 },
       ],
       roznjace: { '1': 18 },
@@ -786,9 +793,9 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Veća',
       visina: 120,
-      masa: 760,
+      masa: 745,
       profili: [
-        { tip: '120x80', debljina: '4.8mm', duzina: 36 },
+        { tip: '120x80', debljina: '4.8mm', duzina: 35 },
         { tip: '50x50', debljina: '3.8mm', duzina: 44 },
       ],
       roznjace: { '1': 18 },
@@ -796,10 +803,10 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Najveća',
       visina: 120,
-      masa: 800,
+      masa: 780,
       profili: [
-        { tip: '140x80', debljina: '4.8mm', duzina: 36 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 42 },
+        { tip: '140x80', debljina: '4.8mm', duzina: 35 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 41 },
       ],
       roznjace: { '1': 18 },
     },
@@ -808,9 +815,9 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 120,
-      masa: 815,
+      masa: 770,
       profili: [
-        { tip: '120x80', debljina: '4.8mm', duzina: 39 },
+        { tip: '120x80', debljina: '4.8mm', duzina: 36 },
         { tip: '50x50', debljina: '3.8mm', duzina: 46 },
       ],
       roznjace: { '1': 19 },
@@ -818,20 +825,20 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Veća',
       visina: 120,
-      masa: 915,
+      masa: 850,
       profili: [
-        { tip: '140x80', debljina: '4.8mm', duzina: 39 },
-        { tip: '60x60', debljina: '3.8mm', duzina: 44 },
+        { tip: '140x80', debljina: '4.8mm', duzina: 36 },
+        { tip: '60x60', debljina: '3.8mm', duzina: 42 },
       ],
       roznjace: { '1': 19 },
     },
     {
       nosivost: 'Najveća',
       visina: 120,
-      masa: 1000,
+      masa: 935,
       profili: [
-        { tip: '150x100', debljina: '4.8mm', duzina: 39 },
-        { tip: '60x60', debljina: '3.8mm', duzina: 44 },
+        { tip: '150x100', debljina: '4.8mm', duzina: 36 },
+        { tip: '60x60', debljina: '3.8mm', duzina: 42 },
       ],
       roznjace: { '1': 19 },
     },
@@ -840,30 +847,30 @@ export const BINDERI_PARALELNI = {
     {
       nosivost: 'Standardna',
       visina: 130,
-      masa: 895,
+      masa: 885,
       profili: [
         { tip: '140x80', debljina: '4.8mm', duzina: 39 },
-        { tip: '50x50', debljina: '3.8mm', duzina: 50 },
+        { tip: '50x50', debljina: '3.8mm', duzina: 48 },
       ],
       roznjace: { '1': 20 },
     },
     {
       nosivost: 'Veća',
       visina: 130,
-      masa: 955,
+      masa: 940,
       profili: [
         { tip: '140x80', debljina: '4.8mm', duzina: 39 },
-        { tip: '60x60', debljina: '3.8mm', duzina: 50 },
+        { tip: '60x60', debljina: '3.8mm', duzina: 48 },
       ],
       roznjace: { '1': 20 },
     },
     {
       nosivost: 'Najveća',
       visina: 130,
-      masa: 1040,
+      masa: 1030,
       profili: [
         { tip: '150x100', debljina: '4.8mm', duzina: 39 },
-        { tip: '60x60', debljina: '3.8mm', duzina: 50 },
+        { tip: '60x60', debljina: '3.8mm', duzina: 48 },
       ],
       roznjace: { '1': 20 },
     },
@@ -932,3 +939,6 @@ export const formatAnkerSrafOpis = (ankerSrafData) => {
   if (!ankerSrafData) return 'M16 x 300mm'
   return `M${ankerSrafData.debljina.replace('mm', '')} x ${ankerSrafData.duzina}`
 }
+
+// Rešetka na vrhu stuba ima i krajnje vertikale od profila pojasa: koliko metara pojasa više po binderu
+export const POJAS_NA_VRHU_STUBA = { '11': 2, '12': 1, '13': 2, '14': 1, '15': 1, '16': 1, '17': 2, '18': 1 }
