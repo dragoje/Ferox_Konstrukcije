@@ -147,8 +147,8 @@ test('cena: zatege po kilogramu, manji kalkanski stubovi, bez zatega ista cena',
   const stub = STUBOVI_PO_DUZINI['4'][1]
   const arg = { length: 20, width: 10, padKrova: 1, brojBindera: 6, stub, binder: BINDERI_PO_SIRINI['10'][0], roznjaca: ROZNJACE['80x40']['2.8'], pricePerKg: 1.6, cenaMaterijalaPoKg: 0.93 }
   const bez = izracunajKonstrukciju(arg)
-  const sa = izracunajKonstrukciju({ ...arg, zategeMetara: 100, zategaKgPoM: TIPOVI_ZATEGA.fi16.kgPoM })
-  blizu(sa.ukupnaCenaZatega, 100 * 1.58 * 1.6)
+  const sa = izracunajKonstrukciju({ ...arg, zategeMetara: 100, zategaKgPoM: TIPOVI_ZATEGA.fi16.kgPoM, cenaZategaPoKg: 1.4 })
+  blizu(sa.ukupnaCenaZatega, 100 * 1.58 * 1.4)
   blizu(sa.ukupnaCenaPreZaokruzivanja - bez.ukupnaCenaPreZaokruzivanja, sa.ukupnaCenaZatega)
   blizu(sa.ukupnaTezina - bez.ukupnaTezina, 158)
   for (const [duzina, lista] of Object.entries(STUBOVI_KALKAN_MANJI)) {

@@ -35,7 +35,7 @@
  *   manji profili (80x60, 80x80) su samo za kalkan: tezina = kg/m × dužina × 1,05, naviše; ploča i ankeri kao za 100x100
  *
  * ZATEGE U KRST
- *   cena = metara × kg/m (Ø16 = 1,58 kg/m, cev iz formule) × cena po kg
+ *   cena = metara × kg/m (Ø16 = 1,58 kg/m, cev iz formule) × cena zatega po kg (podrazumevano 1,40 €/kg: samo se farbaju)
  *
  * LETVE ZA PANEL ILI LIM
  *   cena = metara × kg/m (masa iz ROZNJACE) × cena letvi po kg (podrazumevano 1,45 €/kg: samo čišćenje i farbanje)

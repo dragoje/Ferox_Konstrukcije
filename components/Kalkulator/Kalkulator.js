@@ -51,6 +51,7 @@ import { addProjekat } from '@/lib/projektiStorage'
 const DEFAULT_CENA_PO_KG = 1.6
 const DEFAULT_CENA_MATERIJALA_PO_KG = 0.93 // 109 din/kg, decembar 2026
 const DEFAULT_CENA_LETVI_PO_KG = 1.45
+const DEFAULT_CENA_ZATEGA_PO_KG = 1.4
 const MAPS_LINK = 'https://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7'
 
 // Broj sa zarezom kao separatorom hiljada (4,000.00)
@@ -220,6 +221,7 @@ export default function Kalkulator() {
   const [obloga, setObloga] = useState('bez') // 'bez' | 'panel' | 'lim'
   const [brojRedovaLetvi, setBrojRedovaLetvi] = useState(null) // null = predlog
   const [odmakLetvi, setOdmakLetvi] = useState(ODMAK_LETVI.podrazumevan) // cm
+  const [cenaZategaPoKg, setCenaZategaPoKg] = useState(DEFAULT_CENA_ZATEGA_PO_KG)
   const [cenaLetviPoKg, setCenaLetviPoKg] = useState(DEFAULT_CENA_LETVI_PO_KG)
   const [tipLetve, setTipLetve] = useState(null) // null = predlog
   const [izmenePolja, setIzmenePolja] = useState({}) // ključ polja → zatvoreno (true/false)
@@ -451,6 +453,7 @@ export default function Kalkulator() {
     letveUCeni,
     zategeMetara: zatege?.ukupnoMetara || 0,
     zategaKgPoM: zatega.kgPoM,
+    cenaZategaPoKg,
     streha,
   })
   const imaKalkanske = calculations.brojKalkanskih > 0
@@ -855,7 +858,7 @@ export default function Kalkulator() {
 
   const padKrovaTekst = padKrova === 1 ? 'jedna voda' : 'dve vode'
   const ponudaParagrafi = formatPonudaForEmail().split('\n\n')
-  const ceneIzmenjene = pricePerKg !== DEFAULT_CENA_PO_KG || cenaMaterijalaPoKg !== DEFAULT_CENA_MATERIJALA_PO_KG || cenaLetviPoKg !== DEFAULT_CENA_LETVI_PO_KG
+  const ceneIzmenjene = pricePerKg !== DEFAULT_CENA_PO_KG || cenaMaterijalaPoKg !== DEFAULT_CENA_MATERIJALA_PO_KG || cenaLetviPoKg !== DEFAULT_CENA_LETVI_PO_KG || cenaZategaPoKg !== DEFAULT_CENA_ZATEGA_PO_KG
 
   const brojBinderaOpcije = []
   for (let i = Math.max(2, suggestedBrojBindera - 2); i <= suggestedBrojBindera + 2; i++) {
@@ -1365,7 +1368,7 @@ export default function Kalkulator() {
                       </p>
                     )}
                     <div className="rounded-lg border border-gray-300 bg-white p-3">
-                      <p className="text-xs font-medium text-gray-600">Ukupno zatega {zatega.naziv} · u ceni po {pricePerKg.toFixed(2)} €/kg</p>
+                      <p className="text-xs font-medium text-gray-600">Ukupno zatega {zatega.naziv} · u ceni po {cenaZategaPoKg.toFixed(2)} €/kg</p>
                       <p className="mt-0.5 text-lg font-bold tabular-nums text-gray-900">{formatPrice(calculations.ukupnaCenaZatega)} €</p>
                       <p className="text-sm tabular-nums text-gray-700">{zatege.brojX} × X = {zatege.brojZatega} kom · {zatege.ukupnoMetara} m · {formatKg(calculations.ukupnaTezinaZatega)} kg</p>
                     </div>
@@ -1426,7 +1429,7 @@ export default function Kalkulator() {
                 {imaIzabranihZatega && (
                   <CostRow
                     label="Zatege u krst"
-                    detail={`${zatege.brojX} × X · ${zatega.naziv} · ${zatege.ukupnoMetara} m · ${formatKg(calculations.ukupnaTezinaZatega)} kg`}
+                    detail={`${zatege.brojX} × X · ${zatega.naziv} · ${zatege.ukupnoMetara} m · ${formatKg(calculations.ukupnaTezinaZatega)} kg × ${cenaZategaPoKg.toFixed(2)} €`}
                     value={calculations.ukupnaCenaZatega}
                   />
                 )}
@@ -1631,7 +1634,7 @@ export default function Kalkulator() {
                   value={pricePerKg}
                   onChange={(e) => setPricePerKg(parseFloat(e.target.value) || 0)}
                 />
-                <span className="mt-1 text-xs font-normal text-gray-500">Za stubove, bindere i zatege (podrazumevano {DEFAULT_CENA_PO_KG})</span>
+                <span className="mt-1 text-xs font-normal text-gray-500">Za stubove i bindere (podrazumevano {DEFAULT_CENA_PO_KG})</span>
               </label>
               <label className="flex flex-col text-sm font-medium text-gray-700">
                 Nabavna cena gvožđa (€/kg)
@@ -1654,6 +1657,17 @@ export default function Kalkulator() {
                   onChange={(e) => setCenaLetviPoKg(parseFloat(e.target.value) || 0)}
                 />
                 <span className="mt-1 text-xs font-normal text-gray-500">Za letve za panel ili lim (podrazumevano {DEFAULT_CENA_LETVI_PO_KG})</span>
+              </label>
+              <label className="flex flex-col text-sm font-medium text-gray-700">
+                Cena zatega (€/kg)
+                <input
+                  type="number"
+                  step="0.05"
+                  className="mt-1 rounded-lg border border-gray-300 px-3 py-2 font-normal focus:outline-none focus:ring-2 focus:ring-gray-900"
+                  value={cenaZategaPoKg}
+                  onChange={(e) => setCenaZategaPoKg(parseFloat(e.target.value) || 0)}
+                />
+                <span className="mt-1 text-xs font-normal text-gray-500">Za zatege u krst (podrazumevano {DEFAULT_CENA_ZATEGA_PO_KG})</span>
               </label>
               <label className="flex flex-col text-sm font-medium text-gray-700">
                 Naziv projekta (za PDF)
