@@ -3,8 +3,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resiModel, E } from '../lib/statika/mke.js'
 import { presekKutije } from '../lib/statika/preseci.js'
-import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, FY } from '../lib/statika/provera.js'
-import { udarniPritisak, skIzNadmorskeVisine } from '../lib/statika/opterecenja.js'
+import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, duzinaIzvijanja, FY } from '../lib/statika/provera.js'
+import { udarniPritisak, udarKmh } from '../lib/statika/opterecenja.js'
+import { MESTA } from '../lib/statika/mesta.js'
+import { nadjiStopu, proveriStopu, preporuciTemelje } from '../lib/statika/temelji.js'
 import { izracunajStatiku } from '../lib/statika/index.js'
 import { getKomadiRoznjace, opisKomadaRoznjace } from '../lib/halaGeometrija.js'
 import { presekZatege } from '../lib/statika/model.js'
@@ -74,7 +76,10 @@ test('izvijanje, kriva c, i opterećenja', () => {
   blizu(iskoriscenost(p, p.A * FY, 0, 0, 1, 1), 1)
   blizu(iskoriscenost(p, 0, p.Wpl1 * FY, 0, 1, 1), 1)
   blizu(udarniPritisak(23, 5), 0.638, 0.002)
-  assert.equal(skIzNadmorskeVisine(200), 1)
+  blizu(udarniPritisak(23, 5, 'naselje'), 0.425, 0.01) // kategorija III: ce(5 m) = 1,28
+  blizu(udarKmh(0.625), 3.6 * Math.sqrt(1000)) // q = v²/1,6
+  assert.equal(MESTA.length, 59)
+  assert.ok(MESTA.every((m) => m.sk >= 1 && m.sk <= 8 && m.vb >= 19 && m.vb <= 29))
 })
 
 test('bočno izvijanje: Ojler i greda na elastičnoj podlozi', () => {
@@ -250,4 +255,50 @@ test('binder iz dva dela: metri pojasa pokrivaju sečenje iz šipki od 6 m', () 
       }
     }
   }
+})
+
+test('stub: pomeranje od vetra kao dve ručno računate konzole', () => {
+  const r = izracunajStatiku(hala({ length: 20, width: 10, height: 4, letve: true }))
+  const { model, resenje } = r
+  const EI = E * model.stubovi[0].presek.I1
+  const okvir = model.okviri[2]
+  const naBinderu = new Set([...okvir.gornji.values(), ...[...okvir.donji.keys()].map((z) => okvir.donji.get(z))])
+  const par = ['pozadi', 'napred'].map((id) => model.stubovi.find((st) => st.i === 2 && st.strana === id))
+  model.slucajevi.forEach((sl, s) => {
+    if (sl.vrsta !== 'W' || sl.smer !== 'z+') return
+    const q = par.map((st) => sl.linijske.filter(([e]) => st.elementi.includes(e)).reduce((z, [, f]) => z + f[2], 0) / st.elementi.length)
+    const F = sl.cvorne.reduce((z, [c, f]) => z + (naBinderu.has(c) ? f[2] : 0), 0)
+    const rucno = ((q[0] + q[1]) * 4 ** 4) / (16 * EI) + (F * 4 ** 3) / (6 * EI)
+    for (const st of par) blizu(resenje.pomeranja[s][6 * st.cvorovi[st.cvorovi.length - 1] + 2], rucno, 0.02)
+  })
+})
+
+test('dužina izvijanja stuba: konzola, pridržan vrh, i nosi manje vetra kad nema zatega', () => {
+  const [h, EI] = [4, 500]
+  const krutost = (3 * EI) / h ** 3
+  blizu(duzinaIzvijanja(h, EI, 1 / krutost), 2 * h)
+  blizu(duzinaIzvijanja(h, EI, 1e-9), 0.699 * h, 0.002)
+  // Između: kritična sila mora da zadovolji tan x = x·(1 − x²/β)
+  const beta = 0.5 * 4 * 3 // ukupna krutost 5 puta veća od stuba, pola opruge
+  const x = (Math.PI * h) / duzinaIzvijanja(h, EI, 1 / (5 * krutost))
+  blizu(Math.tan(x), x * (1 - (x * x) / beta), 1e-4)
+})
+
+test('betonske stope: ručni primer i ponašanje', () => {
+  // Konzolni stub: N = 10 kN, H = 4 kN, M = 12 kNm (stvarno), stopa 1,4 × 1,4 × 0,8: težina 37,6 kN, moment na dnu 15,2 kNm
+  const sile = [{ N: 10, Hx: 0, Hz: 4, Mx: 12, Mz: 0, g: 1, granicno: false }]
+  const e = 15.2 / (10 + 24 * 1.4 * 1.4 * 0.8)
+  const r = proveriStopu({ a: 1.4, b: 1.4, h: 0.8, sile, dozvoljeno: 150 })
+  blizu(r.u, (e / 1.4) * 3)
+  assert.equal(r.uzrok, 'prevrtanje')
+  const s = nadjiStopu({ sile, h: 0.8, dozvoljeno: 150 })
+  assert.ok(proveriStopu({ ...s, sile, dozvoljeno: 150 }).u <= 1 && s.a >= s.b && s.a <= 1.5 * s.b + 1e-9)
+  // Čist pritisak: 300 kN na 150 kPa traži oko 2,2 m² (sa težinom stope)
+  const p = nadjiStopu({ sile: [{ N: 300, Hx: 0, Hz: 0, Mx: 0, Mz: 0, g: 1, granicno: false }], h: 0.8, dozvoljeno: 150 })
+  blizu(p.a * p.b, 300 / (150 - 24 * 0.8), 0.08)
+  const povrsina = (cfg, o) => Math.max(...preporuciTemelje(izracunajStatiku(hala(cfg)), o).redovi.map((q) => q.stopa.a * q.stopa.b))
+  const osnova = { length: 20, width: 10, height: 4 }
+  assert.ok(povrsina({ ...osnova, letve: true }) > povrsina(osnova)) // zatvorena hala hvata više vetra
+  assert.ok(povrsina({ ...osnova, height: 5, letve: true }) >= povrsina({ ...osnova, letve: true }))
+  assert.ok(povrsina({ ...osnova, letve: true, vb: 27 }) > povrsina({ ...osnova, letve: true, vb: 19 }))
 })

@@ -51,7 +51,7 @@ export function OptionButtons({ options, value, onChange, stretch = false, ariaL
             disabled={opt.disabled}
             onClick={() => onChange(opt.value)}
             title={opt.suggested ? 'Predloženo' : undefined}
-            className={`relative inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`relative inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-[15px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-40 ${
               stretch ? 'flex-1' : ''
             } ${
               selected
@@ -88,10 +88,10 @@ export function Stepper({ value, onChange, min, max, step = 1, unit, ariaLabel }
     if (next !== value) onChange(next)
   }
   const btn =
-    'flex w-10 items-center justify-center text-lg font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-900'
+    'flex w-12 items-center justify-center text-lg font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-900'
 
   return (
-    <div className="inline-flex min-h-[40px] items-stretch overflow-hidden rounded-lg border border-gray-300 bg-white">
+    <div className="inline-flex min-h-[46px] items-stretch overflow-hidden rounded-md border border-gray-300 bg-white">
       <button type="button" aria-label="Smanji" disabled={value <= min} onClick={() => onChange(clamp(value - step))} className={`${btn} border-r border-gray-200`}>
         −
       </button>
@@ -106,7 +106,7 @@ export function Stepper({ value, onChange, min, max, step = 1, unit, ariaLabel }
             if (e.key === 'Enter') e.currentTarget.blur()
           }}
           aria-label={ariaLabel}
-          className="w-10 bg-transparent text-center text-sm font-semibold tabular-nums text-gray-900 focus:outline-none"
+          className="w-12 bg-transparent text-center text-base font-semibold tabular-nums text-gray-900 focus:outline-none"
         />
         {unit}
       </label>

@@ -13,6 +13,9 @@ export default function Header() {
     setIsAdmin(localStorage.getItem('kalkulator_admin') === 'true')
   }, [pathname])
 
+  // Kalkulator koristi ceo ekran telefona i ima svoje veze na dnu
+  if (pathname === '/kalkulator') return null
+
   const navItems = [
     { href: '/', label: 'Početna' },
     { href: '/proizvodi', label: 'Proizvodi' },

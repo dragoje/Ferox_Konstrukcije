@@ -1,12 +1,14 @@
 'use client'
 
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import * as THREE from 'three'
 import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { OrbitControls, Line, Html, Grid } from '@react-three/drei'
-import { getVisineParalelne, TIPOVI_ZATEGA, getResetkaGeometrija, getResetkeDelovi, getVisinaKrova, uvlacenjeStubova, prepustPojasa, getLetveRaspored, getBrojRoznjacaPrepusta, getSirinaIzmedjuZidova } from '@/lib/kalkulacija'
+import { getVisineParalelne, TIPOVI_ZATEGA, getResetkaGeometrija, getResetkeDelovi, getVisinaKrova, uvlacenjeStubova, prepustPojasa, getBrojRoznjacaPrepusta, getSirinaIzmedjuZidova } from '@/lib/kalkulacija'
+import Crtez2D, { nacrtajBinder } from './Crtez2D'
 import StatikaScena, { bojaIskoriscenosti, PUNO_OPTERECENJE } from './StatikaScena'
-import { StatikaOpterecenja, StatikaRezultati, POCETNA_PODESAVANJA, kgNaKrovu, skIzPodesavanja } from './StatikaPanel'
+import { StatikaOpterecenja, StatikaRezultati, kgNaKrovu } from './StatikaPanel'
 import { parseProfileM, getBinderMere, getBinderStubPositions, getIspunaBindera, getIspunaParalelne, getMestaRoznjaca, getKomadiRoznjace, opisKomadaRoznjace } from '@/lib/halaGeometrija'
 import { Deo, MontazaKontekst, MontazaSat, MontazaKomande, getPlanMontaze, getFazaIndex } from './Montaza'
 import { VideoNapredak, VideoGotov } from './VideoMontaze'
@@ -58,7 +60,7 @@ function getPloceStuba(stub) {
 // fov: ugao kamere — ravni pogledi imaju mali ugao, pa izgledaju kao tehnički crtež
 const VIEWS = {
   iso: { label: '3D', dir: [0.78, 0.62, 1], fov: 30 },
-  front: { label: 'Čeono', dir: [1, 0.04, 0], fov: 12 },
+  front: { label: '2D binder', dir: [1, 0.04, 0], fov: 12 },
   side: { label: 'Bočno', dir: [0, 0.04, 1], fov: 12 },
   top: { label: 'Odozgo', dir: [0, 1, 0.001], fov: 12 },
 }
@@ -207,10 +209,12 @@ function RodFromTo({ from, to, radius = 0.018, kvadrat = 0, color }) {
 }
 
 // prepust: { napred, pozadi } u metrima, koliko gornji pojas prelazi preko kraja bindera (streha)
-function getBinderDelovi(width, padKrova, profili, stubPositions, prepust = { napred: 0, pozadi: 0 }, paralelno = null) {
+const getBinderDelovi = (...arg) => getBinderTacke(...arg).map((d) => ({ ...d, geometrija: napraviPrizmu(d.tacke, d.sirina) }))
+
+function getBinderTacke(width, padKrova, profili, stubPositions, prepust = { napred: 0, pozadi: 0 }, paralelno = null) {
   const mere = paralelno?.mere || getBinderMere(width, padKrova, profili)
   const { H, W, a, ugao, smer, donjaIvica } = mere
-  const glavni = (tacke) => ({ geometrija: napraviPrizmu(tacke, W), boja: VIS_COLORS.binderMain })
+  const glavni = (tacke) => ({ tacke, sirina: W, boja: VIS_COLORS.binderMain })
   if (mere.paralelna) {
     const { donjeDno, vrhDonjeg, gornjaIvica } = mere
     const traka = (z1, z2, dole, gore) => [[z1, dole(z1)], [z2, dole(z2)], [z2, gore(z2)], [z1, gore(z1)]]
@@ -231,7 +235,8 @@ function getBinderDelovi(width, padKrova, profili, stubPositions, prepust = { na
         return [z0 + t * dz, y0 + t * dy]
       }
       delovi.push({
-        geometrija: napraviPrizmu([presek(w / 2, vrhDonjeg), presek(-w / 2, vrhDonjeg), presek(-w / 2, donjaIvica), presek(w / 2, donjaIvica)], w),
+        tacke: [presek(w / 2, vrhDonjeg), presek(-w / 2, vrhDonjeg), presek(-w / 2, donjaIvica), presek(w / 2, donjaIvica)],
+        sirina: w,
         boja: VIS_COLORS.binderCross,
       })
     }
@@ -257,7 +262,7 @@ function getBinderDelovi(width, padKrova, profili, stubPositions, prepust = { na
 
   const [w] = parseProfileM(profili?.[1]?.tip, [40, 40])
   if (!profili?.[1] || !stubPositions?.length) return delovi
-  const ispuna = (tacke) => delovi.push({ geometrija: napraviPrizmu(tacke, w), boja: VIS_COLORS.binderCross })
+  const ispuna = (tacke) => delovi.push({ tacke, sirina: w, boja: VIS_COLORS.binderCross })
 
   const { vertikale, dijagonale } = getIspunaBindera(mere, padKrova, stubPositions, w)
   for (const { z, glavna } of vertikale) {
@@ -688,6 +693,81 @@ function NatpisNaPodu({ position, sirina }) {
   )
 }
 
+// Ulaz za getBinderDelovi/getBinderTacke; saNapred i saPozadi: da li na toj strani stoji stub
+function argBindera({ width, padKrova, binderProfili, brojRoznjacaPoBinderu, streha, binder, saStrane, napred, pozadi, saNapred, saPozadi }) {
+  const oslonci = [napred, pozadi].filter((st) => uvlacenjeStubova(streha, st.id) > 0).map((st) => st.z)
+  const vertikale = getBinderStubPositions(width, brojRoznjacaPoBinderu, padKrova).filter((z) => oslonci.every((o) => Math.abs(o - z) > 0.2))
+  let paralelno = null
+  if (binder.paralelna) {
+    const kraj = [uvlacenjeStubova(streha, 'pozadi') ? -(binder.a - 0.05) : pozadi.z, uvlacenjeStubova(streha, 'napred') ? binder.a - 0.05 : napred.z]
+    paralelno = { mere: binder, brojRoznjaca: brojRoznjacaPoBinderu, oslonci, kraj }
+    if (saStrane) {
+      const uzNosac = 0.05 + binder.H // pola nosača + pola vertikale
+      const [p, n] = [saPozadi ? pozadi.z + pozadi.profil / 2 : pozadi.z + uzNosac, saNapred ? napred.z - napred.profil / 2 : napred.z - uzNosac]
+      paralelno.donji = [saPozadi ? p : p - binder.H / 2, saNapred ? n : n + binder.H / 2]
+      paralelno.vertikale = [...(saPozadi ? [] : [p]), ...(saNapred ? [] : [n])]
+    }
+  }
+  return [width, padKrova, binderProfili, [...vertikale, ...oslonci], { napred: prepustPojasa(streha, 'napred'), pozadi: prepustPojasa(streha, 'pozadi') }, paralelno]
+}
+
+/** Glavni stubovi na dve duže strane. Dimenzije hale su spoljne, pa su ose stubova uvučene za pola profila. */
+function getStrane({ width, height, streha, binder, saStrane, imaResetke, resetkeStrane, stubTip, stubTipResetke, stubTipVisi }) {
+  const mera = (tip) => parseProfileM(tip || stubTip, [100, 100])[0]
+  return [
+    { id: 'napred', znak: 1, resetke: imaResetke },
+    { id: 'pozadi', znak: -1, resetke: imaResetke && resetkeStrane >= 2 },
+  ].map((st) => {
+    const profil = mera(st.resetke ? stubTipResetke : binder.paralelna && st.id === 'napred' ? stubTipVisi : stubTip)
+    const z = st.znak * (width / 2 - uvlacenjeStubova(streha, st.id) - profil / 2)
+    // Rešetka zakačena sa strane: stub ide do gornjeg pojasa
+    return { ...st, profil, z, visina: height + (saStrane ? binder.donjaIvica(z - profil / 2) : binder.donjeDno(z - profil / 2)) }
+  })
+}
+
+/** Podaci za ravan crtež jednog rama (vidi Crtez2D), iz istih mera kao 3D model */
+function getCrtez({
+  width, height, padKrova, brojRoznjacaPoBinderu, binderProfili, stubTip, roznjacaTip, resetkeStrane, resetkeOse, stubTipResetke, streha, binderVisinaCm, binderSaStrane, stubTipVisi,
+}) {
+  const binder = getBinderMere(width, padKrova, binderProfili, binderVisinaCm ? binderVisinaCm / 100 : null, uvlacenjeStubova(streha, 'pozadi'))
+  const saStrane = binder.paralelna && binderSaStrane
+  const imaResetke = resetkeStrane > 0 && resetkeOse?.length > 1
+  const strane = getStrane({ width, height, streha, binder, saStrane, imaResetke, resetkeStrane, stubTip, stubTipResetke, stubTipVisi })
+  const [napred, pozadi] = strane
+  const delovi = getBinderTacke(...argBindera({ width, padKrova, binderProfili, brojRoznjacaPoBinderu, streha, binder, saStrane, napred, pozadi, saNapred: true, saPozadi: true }))
+  const [purlinH, purlinW] = parseProfileM(roznjacaTip, [60, 40])
+  const roznjace = getMestaRoznjaca({
+    mere: binder, width, broj: brojRoznjacaPoBinderu, padKrova, purlinW, prepustNapred: prepustPojasa(streha, 'napred'), prepustPozadi: prepustPojasa(streha, 'pozadi'), brojNaPrepustu: getBrojRoznjacaPrepusta,
+  }).map(({ z, smer }) => {
+    const n = smer * binder.ugao
+    const [c, s] = [Math.cos(n), Math.sin(n)]
+    return [[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([i, j]) => [z + (i * purlinW * c) / 2 - j * purlinH * s, binder.gornjaIvica(z) + (i * purlinW * s) / 2 + j * purlinH * c])
+  })
+  const naziv = (p) => `${p.tip.replace('x', '×')}×${parseFloat(p.debljina).toFixed(1).replace('.', ',')}`
+  const visaSvetla = height + binder.donjeDno(napred.z - napred.profil / 2)
+  const vrhBindera = padKrova === 2 ? 0 : binder.a
+  return {
+    height, roznjace,
+    delovi: delovi.map((d) => ({ tacke: d.tacke, boja: d.boja, debljina: d.boja === VIS_COLORS.binderMain ? binder.H : d.sirina })),
+    stubovi: strane.map(({ z, profil, visina }) => ({ z, profil, visina })),
+    boje: { stub: VIS_COLORS.post, roznjaca: VIS_COLORS.purlin },
+    kote: {
+      sirina: [-width / 2, width / 2],
+      svetla: height + 0.55 * binder.donjeDno(0), // koliko ima mesta za spisak profila
+      visine: [{ visina: height, naPozitivnoj: false }, ...(binder.paralelna ? [{ visina: visaSvetla, naPozitivnoj: true }] : [])],
+      binder: binder.paralelna
+        ? { z: 0, od: binder.donjeDno(0), do: binder.gornjaIvica(0) + purlinH, tekst: `rešetka ${binderVisinaCm} cm` }
+        : { z: padKrova === 2 ? 0 : vrhBindera - width * 0.12, od: 0, do: binder.gornjaIvica(padKrova === 2 ? 0 : vrhBindera - width * 0.12) + purlinH, tekst: `binder ${Math.round(binder.vrh * 100)} cm` },
+    },
+    legenda: [
+      { tekst: `Stub ${stubTip.replace('x', '×')}${binder.paralelna && stubTipVisi && stubTipVisi !== stubTip ? `, viši ${stubTipVisi.replace('x', '×')}` : ''}`, boja: VIS_COLORS.post },
+      binderProfili[0] && { tekst: `Pojasevi ${naziv(binderProfili[0])}`, boja: VIS_COLORS.binderMain },
+      binderProfili[1] && { tekst: `Ispuna ${naziv(binderProfili[1])}`, boja: VIS_COLORS.binderCross },
+      { tekst: `Rožnjače ${roznjacaTip.replace('x', '×')}×2,8, ${roznjace.length} kom`, boja: VIS_COLORS.purlin },
+    ].filter(Boolean),
+  }
+}
+
 function ShedStructure({
   length, width, height, padKrova, brojBindera, brojRoznjacaPoBinderu, binderProfili, stubTip, roznjacaTip,
   resetkeStrane = 0, resetkeOse = null, resetkaProfili = null, resetkaVisinaCm = 50, stubTipResetke = null,
@@ -704,18 +784,9 @@ function ShedStructure({
   const [stubSizeK, stubSizeKZ] = parseProfileM(stubTipKalkan || stubTip, [100, 100])
   const [purlinH, purlinW] = parseProfileM(roznjacaTip, [60, 40])
 
-  // Dimenzije hale su spoljne, pa su ose stubova uvučene za pola profila (kao na planu stubova)
   // Rešetke: strana +z (bliža kameri) za jednu stranu, obe strane za dve
   const imaResetke = resetkeStrane > 0 && Array.isArray(resetkeOse) && resetkeOse.length > 1
-  const strane = [
-    { id: 'napred', znak: 1, resetke: imaResetke },
-    { id: 'pozadi', znak: -1, resetke: imaResetke && resetkeStrane >= 2 },
-  ].map((st) => {
-    const profil = st.resetke ? stubSizeR : binder.paralelna && st.id === 'napred' ? stubSizeV : stubSize
-    const z = st.znak * (width / 2 - uvlacenjeStubova(streha, st.id) - profil / 2)
-    // Rešetka zakačena sa strane: stub ide do gornjeg pojasa
-    return { ...st, profil, z, visina: height + (saStrane ? binder.donjaIvica(z - profil / 2) : binder.donjeDno(z - profil / 2)) }
-  })
+  const strane = getStrane({ width, height, streha, binder, saStrane, imaResetke, resetkeStrane, stubTip, stubTipResetke, stubTipVisi })
   const [napred, pozadi] = strane
   const sirinaZidova = getSirinaIzmedjuZidova(width, streha)
   const xOsa1 = -(length - stubSize) / 2
@@ -739,22 +810,9 @@ function ShedStructure({
   const osloniciKljuc = osloniciBindera.join('|')
   // Dve vrste bindera uz rešetku zakačenu sa strane: na osi sa stubom donji pojas staje na licu stuba, a gde ga nema
   // (binder leži na rešetkastom nosaču) završava krajnjom vertikalom tik uz nosač.
-  const napraviBinder = (saNapred, saPozadi) => {
-    const vertikale = getBinderStubPositions(width, brojRoznjacaPoBinderu, padKrova)
-      .filter((z) => osloniciBindera.every((o) => Math.abs(o - z) > 0.2))
-    let paralelno = null
-    if (binder.paralelna) {
-      const kraj = [uvlacenjeStubova(streha, 'pozadi') ? -(binder.a - 0.05) : pozadi.z, uvlacenjeStubova(streha, 'napred') ? binder.a - 0.05 : napred.z]
-      paralelno = { mere: binder, brojRoznjaca: brojRoznjacaPoBinderu, oslonci: osloniciBindera, kraj }
-      if (saStrane) {
-        const uzNosac = 0.05 + binder.H // pola nosača + pola vertikale
-        const [p, n] = [saPozadi ? pozadi.z + pozadi.profil / 2 : pozadi.z + uzNosac, saNapred ? napred.z - napred.profil / 2 : napred.z - uzNosac]
-        paralelno.donji = [saPozadi ? p : p - binder.H / 2, saNapred ? n : n + binder.H / 2]
-        paralelno.vertikale = [...(saPozadi ? [] : [p]), ...(saNapred ? [] : [n])]
-      }
-    }
-    return getBinderDelovi(width, padKrova, binderProfili, [...vertikale, ...osloniciBindera], { napred: prepustNapred, pozadi: prepustPozadi }, paralelno)
-  }
+  const napraviBinder = (saNapred, saPozadi) => getBinderDelovi(...argBindera({
+    width, padKrova, binderProfili, brojRoznjacaPoBinderu, streha, binder, saStrane, napred, pozadi, saNapred, saPozadi,
+  }))
   const [binderDelovi, binderNaNosacu] = useMemo(
     () => [napraviBinder(true, true), saStrane && imaResetke ? napraviBinder(false, resetkeStrane < 2) : null],
     [binderVisinaCm, saStrane, imaResetke, resetkeStrane, stubSize, stubSizeV, stubSizeR, width, padKrova, profiliKljuc, brojRoznjacaPoBinderu, osloniciKljuc, prepustNapred, prepustPozadi] // eslint-disable-line react-hooks/exhaustive-deps
@@ -1419,35 +1477,6 @@ function CaptureRegistrar({ onCaptureReady, labelsRef }) {
 
 const PUNI_NAZIV = { 'z+': 'od nazad', 'z-': 'od napred', 'x+': 'od početka', 'x-': 'od kraja' }
 
-/** Proračun se pokreće tek kad je analiza otvorena; biblioteka se tada i učitava */
-function useStatika(ulaz, podesavanja, aktivno) {
-  const [stanje, setStanje] = useState({ rez: null, lib: null, greska: null, racuna: false })
-  const kljuc = aktivno && ulaz ? JSON.stringify([ulaz, podesavanja]) : null
-  useEffect(() => {
-    if (!kljuc) return undefined
-    let otkazano = false
-    setStanje((s) => ({ ...s, racuna: true, greska: null }))
-    const tajmer = setTimeout(async () => {
-      try {
-        const lib = await import('@/lib/statika')
-        if (otkazano) return
-        const letve = podesavanja.zidovi === 'zatvorena'
-          ? getLetveRaspored({ ...ulaz, brojRedova: 3, izmene: {} })
-          : ulaz.letve
-        const rez = lib.izracunajStatiku({
-          ...ulaz, letve, sk: skIzPodesavanja(podesavanja), vb: podesavanja.vb, zagradjenost: podesavanja.puno ? 1 : 0, kosnici: podesavanja.kosnici,
-        })
-        if (!otkazano) setStanje({ rez, lib, greska: null, racuna: false })
-      } catch (err) {
-        console.error('Statika:', err)
-        if (!otkazano) setStanje({ rez: null, lib: null, greska: err.message || 'Proračun nije uspeo', racuna: false })
-      }
-    }, 120)
-    return () => { otkazano = true; clearTimeout(tajmer) }
-  }, [kljuc]) // eslint-disable-line react-hooks/exhaustive-deps
-  return stanje
-}
-
 function LegendItem({ color, children }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -1485,7 +1514,19 @@ export default function Shed3DVisualization({
   binderVisinaCm = null, // paralelna rešetka na jednu vodu; null = trougaoni binder
   binderSaStrane = false, // rešetka između stubova, zakačena sa strane
   stubTipVisi = null, // stub na višoj strani uz paralelnu rešetku
-  statikaUlaz = null, // cfg za lib/statika (vidi model.js)
+  statika = null, // { rez, lib, greska, racuna } iz useStatika; null = nema proračuna
+  podesavanja, // opterećenja za statiku, dele se sa karticom za stope
+  setPodesavanja,
+  analiza = false,
+  setAnaliza,
+  varijanteStubova = null,
+  rezultatiVarijanti = {},
+  akcijeRef = null, // { kopirajSliku, napraviVideo } za dugmad van scene
+  onKopija = null, // 'pravim' | 'gotovo' | 'greska' | null
+  montaza,
+  setMontaza,
+  mestoAnalize = null, // DOM elementi u koje idu komande i rezultati, ispod scene
+  mestoMontaze = null,
   brojAnkerPloca = 0, // > 0: u betonu su anker ploče
   onCaptureReady,
 }) {
@@ -1494,8 +1535,6 @@ export default function Shed3DVisualization({
   const captureFnRef = useRef(null)
   const labelsRef = useRef([])
   const opisSlikeRef = useRef(null)
-  const [copyFeedback, setCopyFeedback] = useState(false)
-  const [isCopying, setIsCopying] = useState(false)
   const [view, setView] = useState('iso')
   const [refitCount, setRefitCount] = useState(0)
   const [oblogaPrikaz, setOblogaPrikaz] = useState(null) // null = samo konstrukcija, inače 'panel' ili 'lim'
@@ -1510,14 +1549,35 @@ export default function Shed3DVisualization({
   const dimenzijeTekst = `${length} × ${width} × ${height} m`
   const opisTekst = `D × Š × V · ${padKrova === 1 ? 'jedna voda' : 'dve vode'}`
 
+  // 2D binder: ravan crtež preko scene, osim dok traje analiza ili montaža
+  const crtezKljuc = JSON.stringify({
+    width, height, padKrova, brojRoznjacaPoBinderu, binderProfili, stubTip, roznjacaTip, resetkeStrane, resetkeOse, stubTipResetke, streha, binderVisinaCm, binderSaStrane, stubTipVisi,
+  })
+  const crtez = useMemo(() => (view === 'front' && !analiza && !montaza ? getCrtez(JSON.parse(crtezKljuc)) : null), [view, analiza, montaza, crtezKljuc])
+
   const captureFullImage = useCallback(async () => {
+    if (crtez && containerRef.current) {
+      await document.fonts?.ready
+      const logo = await ucitajLogo()
+      const { fontFamily } = getComputedStyle(containerRef.current)
+      const platno = document.createElement('canvas')
+      const [w, h] = [1600, 1150]
+      platno.width = w
+      platno.height = h
+      const ctx = platno.getContext('2d')
+      nacrtajBinder(ctx, w, h, crtez, { font: fontFamily, gore: 90, dole: 215 })
+      ctx.scale(4, 4)
+      if (logo) drawLogo(ctx, logo, w / 4, h / 4)
+      drawInfoBox(ctx, w / 4, h / 4, 0.75, fontFamily, { dimenzije: dimenzijeTekst, opis: opisTekst })
+      return platno.toDataURL('image/png')
+    }
     if (!captureFnRef.current || !containerRef.current) return null
     await document.fonts?.ready
     const logo = await ucitajLogo()
     if (!captureFnRef.current || !containerRef.current) return null
     const { fontFamily } = getComputedStyle(containerRef.current)
     return captureFnRef.current({ dimenzije: dimenzijeTekst, opis: opisSlikeRef.current || opisTekst }, fontFamily, logo)
-  }, [dimenzijeTekst, opisTekst])
+  }, [dimenzijeTekst, opisTekst, crtez])
 
   useEffect(() => { ucitajLogo() }, []) // unapred, da kopiranje bude odmah
 
@@ -1526,21 +1586,16 @@ export default function Shed3DVisualization({
     onCaptureReady(captureFullImage)
   }, [onCaptureReady, captureFullImage])
 
+  // Slika se predaje kao obećanje, jer Safari dozvoljava kopiranje samo u trenutku dodira
   const handleCopyToClipboard = async () => {
+    onKopija?.('pravim')
     try {
-      setIsCopying(true)
-      const dataUrl = await captureFullImage()
-      if (!dataUrl) return
-
-      const blob = await (await fetch(dataUrl)).blob()
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-
-      setCopyFeedback(true)
-      setTimeout(() => setCopyFeedback(false), 2500)
+      const slika = captureFullImage().then(async (dataUrl) => (await fetch(dataUrl)).blob())
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': slika })])
+      onKopija?.('gotovo')
     } catch (err) {
       console.error('Greška pri kopiranju slike:', err)
-    } finally {
-      setIsCopying(false)
+      onKopija?.('greska')
     }
   }
 
@@ -1552,8 +1607,6 @@ export default function Shed3DVisualization({
   const imaResetke = resetkeStrane > 0 && resetkeOse?.length > 1
 
   // --- Statička analiza ---
-  const [analiza, setAnaliza] = useState(false)
-  const [podesavanja, setPodesavanja] = useState(POCETNA_PODESAVANJA)
   const [rezim, setRezim] = useState('sneg') // 'sneg' | 'vetar' | 'oba'
   const [smerVetra, setSmerVetra] = useState('najgori')
   const [uvecanoPrikazano, setUvecanoPrikazano] = useState(true)
@@ -1563,20 +1616,20 @@ export default function Shed3DVisualization({
   const klizacRef = useRef(null)
   const stanjeRef = useRef(null)
   pustenoRef.current = pusteno
-  const { rez, lib, greska, racuna } = useStatika(statikaUlaz, podesavanja, analiza)
+  const { rez, lib, greska, racuna } = statika || {}
   const prikaz = useMemo(
-    () => (rez && lib ? lib.pripremiPrikaz(rez, rezim, rezim === 'sneg' || smerVetra === 'najgori' ? null : smerVetra) : null),
-    [rez, lib, rezim, smerVetra]
+    () => (analiza && rez && lib ? lib.pripremiPrikaz(rez, rezim, rezim === 'sneg' || smerVetra === 'najgori' ? null : smerVetra) : null),
+    [analiza, rez, lib, rezim, smerVetra]
   )
   const prikaziAnalizu = analiza && rez && prikaz
   // Najveće pomeranje se crta kao oko 5 % veličine hale
   const uvecanje = prikaz && uvecanoPrikazano
     ? Math.max(1, Math.round((0.05 * Math.min(width, 12)) / Math.max(1e-5, prikaz.maxPomeraj)))
     : 1
-  const skTrenutno = skIzPodesavanja(podesavanja)
+  const udari = rez && lib ? Math.round(lib.udarKmh(rez.model.qp)) : null
   const natpisAnalize = [
-    rezim !== 'vetar' && `sneg ${kgNaKrovu(skTrenutno)} kg/m²`,
-    rezim !== 'sneg' && `vetar ${podesavanja.vb} m/s`,
+    rezim !== 'vetar' && `sneg ${kgNaKrovu(podesavanja.sk)} kg/m²`,
+    rezim !== 'sneg' && `udari vetra ${udari} km/h`,
   ].filter(Boolean).join(' · ')
   const naTik = useCallback((t, kS, kW) => {
     if (klizacRef.current && document.activeElement !== klizacRef.current) klizacRef.current.value = String(t)
@@ -1602,7 +1655,6 @@ export default function Shed3DVisualization({
   })
 
   // --- Animacija montaže ---
-  const [montaza, setMontaza] = useState(false)
   const [montazaPustena, setMontazaPustena] = useState(true)
   const [korak, setKorak] = useState(0)
   const montazaPustenaRef = useRef(true)
@@ -1629,14 +1681,8 @@ export default function Shed3DVisualization({
     if (montazaKlizac.current && document.activeElement !== montazaKlizac.current) montazaKlizac.current.value = String(t / plan.ukupno)
     setKorak(getFazaIndex(plan, t))
   }, [plan])
-  const prekidac = (ukljuci, iskljuciDrugi) => {
-    ukljuci((v) => !v)
-    iskljuciDrugi(false)
-    tRef.current = 0
-    montazaT.current = 0
-    setPusteno(true)
-    setMontazaPustena(true)
-  }
+  useEffect(() => { tRef.current = 0; setPusteno(true) }, [analiza])
+  useEffect(() => { montazaT.current = 0; setMontazaPustena(true) }, [montaza])
   const fazaMontaze = plan.faze[Math.min(korak, plan.faze.length - 1)]
   if (montaza) opisSlikeRef.current = `Montaža · ${Math.min(korak, plan.faze.length - 1) + 1}. ${fazaMontaze.naziv.toLowerCase()}`
 
@@ -1652,9 +1698,10 @@ export default function Shed3DVisualization({
   const zapocniVideo = () => {
     setAnaliza(false)
     setMontaza(true)
-    setMontazaPustena(false)
     setVideo({ stanje: 'pravi', napredak: 0 })
   }
+  if (akcijeRef) akcijeRef.current = { kopirajSliku: handleCopyToClipboard, napraviVideo: zapocniVideo }
+  useEffect(() => { if (praviVideo) setMontazaPustena(false) }, [praviVideo])
   // Kreće tek kad je animacija na sceni; promena hale prekida izradu i briše stari video
   useEffect(() => {
     if (!praviVideo) return undefined
@@ -1681,126 +1728,12 @@ export default function Shed3DVisualization({
 
   const bounds = getSceneBounds(length, width, height, padKrova, streha, (binderVisinaCm || 0) / 100)
   const fitKey = `${length}|${width}|${height}|${padKrova}|${binderVisinaCm}|${prepustPojasa(streha, 'napred')}|${prepustPojasa(streha, 'pozadi')}|${view}|${refitCount}`
-  const toolbarButton = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-60 sm:text-sm'
+  const izbor = (izabrano) => `min-h-[44px] flex-1 whitespace-nowrap px-1.5 text-sm font-medium ${izabrano ? 'bg-black text-white' : 'text-gray-900'}`
+  const obloge = [null, ...Object.keys(OBLOGA_PRIKAZ)]
 
   return (
-    <div className="w-full">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div role="group" aria-label="Pogled" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-          {Object.entries(VIEWS).map(([key, v]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => selectView(key)}
-              aria-pressed={view === key}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
-                view === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {v.label}
-            </button>
-          ))}
-        </div>
-        <div role="group" aria-label="Obloga hale" className={`${analiza ? 'hidden' : 'inline-flex'} rounded-lg border border-slate-200 bg-slate-100 p-0.5`}>
-          {[[null, 'Konstrukcija'], ...Object.entries(OBLOGA_PRIKAZ).map(([key, o]) => [key, o.label])].map(([key, label]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setOblogaPrikaz(key)}
-              aria-pressed={oblogaPrikaz === key}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
-                oblogaPrikaz === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            aria-pressed={montaza}
-            onClick={() => prekidac(setMontaza, setAnaliza)}
-            className={`inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-medium shadow-sm transition-colors sm:text-sm ${
-              montaza ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-red-700 text-white hover:bg-red-800'
-            }`}
-          >
-            {montaza ? 'Zatvori montažu' : 'Animacija montaže'}
-          </button>
-          {statikaUlaz && (
-            <button
-              type="button"
-              aria-pressed={analiza}
-              onClick={() => prekidac(setAnaliza, setMontaza)}
-              className={`inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-medium shadow-sm transition-colors sm:text-sm ${
-                analiza ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-red-700 text-white hover:bg-red-800'
-              }`}
-            >
-              {analiza ? 'Zatvori analizu' : 'Statička analiza'}
-            </button>
-          )}
-          <button type="button" onClick={() => selectView(view)} className={toolbarButton} title="Vrati celu halu u kadar">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" />
-            </svg>
-            Centriraj
-          </button>
-          <button type="button" onClick={handleCopyToClipboard} disabled={isCopying} className={toolbarButton}>
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-            </svg>
-            <span className="whitespace-nowrap">
-              {copyFeedback ? 'Kopirano!' : isCopying ? 'Kopiranje...' : 'Kopiraj sliku'}
-            </span>
-          </button>
-          <button type="button" onClick={zapocniVideo} disabled={praviVideo} className={toolbarButton} title="Video montaže za slanje kupcu">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l5-3v10l-5-3M4 6h9a2 2 0 012 2v8a2 2 0 01-2 2H4a1 1 0 01-1-1V7a1 1 0 011-1z" />
-            </svg>
-            Video montaže
-          </button>
-        </div>
-      </div>
-
-      {analiza && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Opterećenje u animaciji" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-            {[['sneg', 'Sneg'], ['vetar', 'Vetar'], ['oba', 'Sneg i vetar']].map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => { setRezim(key); tRef.current = 0; setPusteno(true) }}
-                aria-pressed={rezim === key}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
-                  rezim === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {rezim !== 'sneg' && (
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 sm:text-sm">
-              Vetar duva
-              <select
-                value={smerVetra}
-                onChange={(e) => { setSmerVetra(e.target.value); tRef.current = 0 }}
-                className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-900"
-              >
-                <option value="najgori">iz najgoreg pravca</option>
-                {Object.entries(PUNI_NAZIV).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
-      <div className={analiza ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_290px]' : ''}>
-      <div className="min-w-0">
-      <div
-        ref={containerRef}
-        className="relative h-[380px] w-full overflow-hidden rounded-lg border border-slate-200 sm:h-[560px]"
-        style={{ background: BACKGROUND_GRADIENT }}
-      >
+    <>
+      <div ref={containerRef} className="relative h-full w-full overflow-hidden" style={{ background: 'linear-gradient(180deg, #eeeeec 0%, #d3d3cf 100%)' }}>
         <Canvas
           className="!absolute inset-0"
           shadows
@@ -1892,7 +1825,7 @@ export default function Shed3DVisualization({
             </>
           )}
         </Canvas>
-
+        {crtez && <Crtez2D crtez={crtez} />}
         {analiza && (racuna || greska) && (
           <div className="absolute inset-x-0 top-1/2 z-20 flex -translate-y-1/2 justify-center px-4">
             <p className={`rounded-lg border px-4 py-2 text-sm font-medium shadow-sm ${greska ? 'border-red-200 bg-red-50 text-red-800' : 'border-slate-200 bg-white text-slate-800'}`}>
@@ -1901,59 +1834,59 @@ export default function Shed3DVisualization({
           </div>
         )}
         {prikaziAnalizu && (
-          <div className="absolute left-3 top-3 z-20 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-[11px] text-slate-700 shadow-sm">
-            <p className="mb-1 font-medium">Iskorišćenost profila</p>
+          <div className="absolute left-4 top-4 z-20 text-xs font-medium text-black">
             <div className="flex">
               {[0, 0.25, 0.5, 0.75, 0.95, 1.05, 1.6].map((u) => (
-                <span key={u} className="h-2.5 w-6" style={{ backgroundColor: `#${bojaIskoriscenosti(u).getHexString()}` }} />
+                <span key={u} className="h-2 w-6" style={{ backgroundColor: `#${bojaIskoriscenosti(u).getHexString()}` }} />
               ))}
             </div>
-            <div className="relative mt-0.5 h-4"><span>0%</span><span className="absolute left-[71.4%] -translate-x-1/2 font-medium">100%</span></div>
+            <div className="relative mt-0.5 h-4"><span>lako</span><span className="absolute left-[71.4%] -translate-x-1/2">granica</span></div>
           </div>
         )}
-
         {praviVideo && <VideoNapredak napredak={video.napredak} onPrekini={() => setVideo({ stanje: 'nema' })} />}
         {montaza && (
-          <p className="absolute left-3 top-3 z-20 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-sm font-semibold text-slate-900 shadow-sm">
-            {Math.min(korak, plan.faze.length - 1) + 1}/{plan.faze.length} · {fazaMontaze.naziv}
+          <p className="absolute left-4 top-4 z-20 bg-white px-3 py-1.5 text-sm font-semibold text-black">
+            {Math.min(korak, plan.faze.length - 1) + 1} od {plan.faze.length}: {fazaMontaze.naziv.toLowerCase()}
           </p>
         )}
 
-        {/* Legenda — ne ulazi u kopiranu sliku */}
-        <div
-          className={`${analiza || montaza ? 'hidden' : 'flex'} absolute left-3 top-3 z-20 max-w-[calc(100%-1.5rem)] flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-[11px] text-slate-700 shadow-sm`}
-        >
-          <LegendItem color={VIS_COLORS.post}>Stubovi {brojStubova}</LegendItem>
-          {brojAnkerPloca > 0 && <LegendItem color={VIS_COLORS.anker}>Anker ploče {brojAnkerPloca}</LegendItem>}
-          <LegendItem color={VIS_COLORS.binderMain}>Binderi {brojBindera}</LegendItem>
-          <LegendItem color={VIS_COLORS.purlin}>Rožnjače {brojRoznjacaPoBinderu}/b · {ukupanBrojRoznjaca} m</LegendItem>
-          {imaResetke && (
-            <LegendItem color={VIS_COLORS.binderCross}>Rešetke {getResetkeDelovi(resetkeOse).length * resetkeStrane}</LegendItem>
+        <div className="absolute inset-x-0 bottom-0 z-30 flex items-stretch gap-2 px-2 pb-2 lg:left-auto lg:right-0 lg:w-[460px]">
+          <div role="group" aria-label="Pogled" className="flex min-w-0 flex-1 overflow-hidden rounded-md bg-white/90 ring-1 ring-inset ring-black/10">
+            {Object.entries(VIEWS).map(([key, v]) => (
+              <button key={key} type="button" onClick={() => selectView(key)} aria-pressed={view === key} className={izbor(view === key)}>{v.label}</button>
+            ))}
+          </div>
+          {!analiza && !crtez && (
+            <button
+              type="button"
+              onClick={() => setOblogaPrikaz(obloge[(obloge.indexOf(oblogaPrikaz) + 1) % obloge.length])}
+              className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium ${oblogaPrikaz ? 'bg-red-700 text-white' : 'bg-white/90 text-gray-900'}`}
+              aria-label={`Obloga na slici: ${oblogaPrikaz ? OBLOGA_PRIKAZ[oblogaPrikaz].label : 'bez obloge'}`}
+            >
+              {oblogaPrikaz ? OBLOGA_PRIKAZ[oblogaPrikaz].label : 'Bez obloge'}
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M2.500 5.500A4.800 4.800 0 0 1 11.500 5M11.800 2.200V5.200H8.800M11.500 8.500A4.800 4.800 0 0 1 2.500 9M2.200 11.800V8.800H5.200" /></svg>
+            </button>
           )}
-          {kalkanskihPocetak + kalkanskihKraj > 0 && (
-            <LegendItem color={VIS_COLORS.post}>Kalkanski {kalkanskihPocetak + kalkanskihKraj}</LegendItem>
-          )}
-          {letve?.ukupnoMetara > 0 && (
-            <LegendItem color={VIS_COLORS.letva}>Letve {letve.ukupnoMetara} m</LegendItem>
-          )}
-          {zatege?.brojX > 0 && <LegendItem color={VIS_COLORS.zatega}>Zatege {TIPOVI_ZATEGA[zategaTip].naziv} · {zatege.brojX} × X</LegendItem>}
-        </div>
-
-        {/* Uputstvo — ne ulazi u kopiranu sliku */}
-        <p className="pointer-events-none absolute bottom-3 left-3 z-10 hidden text-[11px] text-slate-500 sm:block">
-          Prevuci za rotaciju · točkić za zum · desni klik za pomeranje
-        </p>
-
-        {/* Dimenzije hale — na kopiranoj slici ih crta drawInfoBox */}
-        <div className="absolute bottom-3 right-3 z-10 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Dimenzije hale</p>
-          <p className="text-sm font-semibold tabular-nums text-slate-900 sm:text-base">
-            {dimenzijeTekst}
-          </p>
-          <p className="text-[11px] text-slate-500">{prikaziAnalizu ? natpisAnalize : opisTekst}</p>
         </div>
       </div>
-      {prikaziAnalizu && (
+
+      {mestoAnalize && analiza && createPortal(
+        <>
+          <div role="group" aria-label="Opterećenje u animaciji" className="flex overflow-hidden rounded-md border border-gray-300">
+            {[['sneg', 'Sneg'], ['vetar', 'Vetar'], ['oba', 'Oba zajedno']].map(([key, label]) => (
+              <button key={key} type="button" onClick={() => { setRezim(key); tRef.current = 0; setPusteno(true) }} aria-pressed={rezim === key} className={izbor(rezim === key)}>{label}</button>
+            ))}
+          </div>
+          {rezim !== 'sneg' && (
+            <label className="mt-3 flex items-center justify-between gap-3 text-sm text-gray-700">
+              Vetar duva
+              <select value={smerVetra} onChange={(e) => { setSmerVetra(e.target.value); tRef.current = 0 }} className="min-h-[44px] rounded-md border border-gray-300 bg-white px-2 text-base text-black">
+                <option value="najgori">iz najgoreg pravca</option>
+                {Object.entries(PUNI_NAZIV).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+          )}
+          {prikaziAnalizu && (
         <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
           <div className="flex items-center gap-3">
             <button
@@ -1987,35 +1920,27 @@ export default function Shed3DVisualization({
             <span ref={stanjeRef} className="tabular-nums" />
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <input type="checkbox" checked={uvecanoPrikazano} onChange={(e) => setUvecanoPrikazano(e.target.checked)} className="h-4 w-4 accent-slate-900" />
-              Uveličaj savijanje{uvecanoPrikazano ? ` (${uvecanje}×, stvarno do ${Math.round(prikaz.maxPomeraj * 1000)} mm)` : ''}
+              {uvecanoPrikazano && uvecanje > 1
+                ? <span>Savijanje je na slici <b>uveličano {uvecanje} puta</b>, stvarno je do {(prikaz.maxPomeraj * 100).toFixed(1).replace('.', ',')} cm</span>
+                : 'Uveličaj savijanje'}
             </label>
           </div>
         </div>
-      )}
-      {video.stanje === 'gotov' && <VideoGotov blob={video.blob} ime={video.ime} onZatvori={() => setVideo({ stanje: 'nema' })} />}
-      {video.stanje === 'greska' && (
-        <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{video.poruka}</p>
-      )}
-      {montaza && !praviVideo && (
-        <MontazaKomande
-          plan={plan} korak={korak} pusteno={montazaPustena} setPusteno={setMontazaPustena} tRef={montazaT} klizacRef={montazaKlizac}
-        />
-      )}
-      {oblogaPrikaz && !analiza && (
-        <p className="mt-2 text-xs text-slate-500">
-          {letve
-            ? 'Zatvorena su polja izabrana kod letvi za zidove (Dodatne opcije).'
-            : 'Pokriven je samo krov. Za zidove uključite letve u Dodatnim opcijama i izaberite polja koja se zatvaraju.'}
-        </p>
-      )}
-      </div>
-      {analiza && (
-        <aside className="rounded-lg border border-gray-200 bg-gray-50/70 p-3">
-          <StatikaOpterecenja p={podesavanja} setP={setPodesavanja} otvorena={rez ? !rez.model.zatvorena : true} imaLetve={Boolean(letve)} />
-        </aside>
-      )}
-      </div>
-      {prikaziAnalizu && <StatikaRezultati rez={rez} GRUPE={lib.GRUPE} sk={rez.model.sk} vb={rez.model.cfg.vb} />}
-    </div>
+          )}
+          <div className="mt-4">
+            <StatikaOpterecenja p={podesavanja} setP={setPodesavanja} otvorena={rez ? !rez.model.zatvorena : true} imaLetve={Boolean(letve)} visina={height + (rez ? rez.model.mere.vrh + rez.model.purlinH : 0)} />
+          </div>
+          {prikaziAnalizu && <StatikaRezultati rez={rez} GRUPE={lib.GRUPE} udarKmh={lib.udarKmh} p={podesavanja} varijante={varijanteStubova} rezultatiVarijanti={rezultatiVarijanti} />}
+        </>, mestoAnalize)}
+
+      {mestoMontaze && createPortal(
+        <>
+          {video.stanje === 'gotov' && <VideoGotov blob={video.blob} ime={video.ime} onZatvori={() => setVideo({ stanje: 'nema' })} />}
+          {video.stanje === 'greska' && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{video.poruka}</p>}
+          {montaza && !praviVideo && (
+            <MontazaKomande plan={plan} korak={korak} pusteno={montazaPustena} setPusteno={setMontazaPustena} tRef={montazaT} klizacRef={montazaKlizac} />
+          )}
+        </>, mestoMontaze)}
+    </>
   )
 }
