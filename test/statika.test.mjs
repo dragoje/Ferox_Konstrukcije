@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resiModel, E } from '../lib/statika/mke.js'
 import { presekKutije } from '../lib/statika/preseci.js'
-import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, duzinaIzvijanja, FY } from '../lib/statika/provera.js'
+import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, cm, duzinaIzvijanja, FY } from '../lib/statika/provera.js'
 import { udarniPritisak, udarKmh } from '../lib/statika/opterecenja.js'
 import { MESTA } from '../lib/statika/mesta.js'
 import { nadjiStopu, proveriStopu, preporuciTemelje } from '../lib/statika/temelji.js'
@@ -251,6 +251,7 @@ test('binder iz dva dela: metri pojasa pokrivaju sečenje iz šipki od 6 m', () 
       const polovine = [w / 2 / cos(st), donji(w)].map((l) => l - PLOCA)
       for (const v of katalog[w]) for (const n of [4, 5, 6]) {
         const metara = (brojSipki(Array.from({ length: n }, () => [...polovine, ...polovine]).flat()) * SIPKA) / n
+        if (v.profili.some((p) => p.uloga === 'donji')) continue // gornji i donji se seku iz posebnih šipki, vidi sledeći test
         assert.ok(v.profili[0].duzina >= metara - 0.01 && v.profili[0].duzina - metara <= 2.01, `${w} m, ${n} bindera: treba ${metara}`)
       }
     }
@@ -301,4 +302,53 @@ test('betonske stope: ručni primer i ponašanje', () => {
   assert.ok(povrsina({ ...osnova, letve: true }) > povrsina(osnova)) // zatvorena hala hvata više vetra
   assert.ok(povrsina({ ...osnova, height: 5, letve: true }) >= povrsina({ ...osnova, letve: true }))
   assert.ok(povrsina({ ...osnova, letve: true, vb: 27 }) > povrsina({ ...osnova, letve: true, vb: 19 }))
+})
+
+test('savijanje oko dve ose i oblik momenta', () => {
+  const p = presekKutije('80x40', 2.8)
+  const [m1, m2] = [0.85 * p.Wpl1 * FY, 0.22 * p.Wpl2 * FY]
+  const u = iskoriscenost(p, 0, m1, m2, 1, 1)
+  blizu(u, (0.85 ** 1.66 + 0.22 ** 1.66) ** (1 / 1.66), 1e-9)
+  blizu(iskoriscenost(p, 0, 2 * m1, 2 * m2, 1, 1), 2 * u, 1e-9) // srazmerno opterećenju
+  // Uslov iz propisa (6.41) sa normalnom silom nikad nije stroži od našeg
+  for (const n of [0.1, 0.3, 0.5]) for (const k of [0.2, 0.5, 1]) {
+    const a = [Math.min(0.5, (p.A - 2 * p.B * p.t) / p.A), Math.min(0.5, (p.A - 2 * p.H * p.t) / p.A)]
+    const nase = (t) => iskoriscenost(p, n * p.A * FY, t * p.Wpl1 * FY, t * k * p.Wpl2 * FY, 1, 1)
+    let [lo, hi] = [0, 1]
+    for (let i = 0; i < 40; i++) { const t = (lo + hi) / 2; if (nase(t) <= 1) lo = t; else hi = t }
+    const al = Math.min(6, 1.66 / (1 - 1.13 * n * n))
+    const mn = a.map((x) => Math.min(1, (1 - n) / (1 - 0.5 * x)))
+    assert.ok((lo / mn[0]) ** al + ((lo * k) / mn[1]) ** al <= 1 + 1e-9)
+  }
+  blizu(cm(2, -2), 1) // isti moment celom dužinom
+  blizu(cm(2, 2), 0.4) // oblik slova S
+  blizu(cm(3, 0), 0.6)
+})
+
+test('binder sa višim gornjim pojasom', () => {
+  for (const w of ['6', '8', '10']) {
+    const lista = BINDERI_PO_SIRINI[w]
+    const [standard] = lista
+    const visi = lista.filter((v) => v.profili.some((p) => p.uloga === 'donji'))
+    assert.ok(visi.length >= 1, w)
+    for (const v of visi) {
+      const [gornji, , donji] = v.profili
+      // Isti metri kao standardni, a masa se razlikuje samo za gornji pojas
+      assert.equal(gornji.duzina + donji.duzina, standard.profili[0].duzina)
+      assert.deepEqual([donji.tip, donji.debljina], [standard.profili[0].tip, standard.profili[0].debljina])
+      const razlika = gornji.duzina * (kgPoMetruProfila(gornji.tip, gornji.debljina) - kgPoMetruProfila(donji.tip, donji.debljina))
+      assert.ok(Math.abs(v.masa - standard.masa - razlika) <= 3, `${w} ${v.masa}`)
+      for (const pad of [1, 2]) {
+        const o = hala({ length: 16, width: Number(w), height: 4, pad })
+        const [a, b] = [standard, v].map((x) => izracunajStatiku({ ...o, binderProfili: x.profili, brojRoznjaca: x.roznjace[pad] }))
+        assert.ok(b.kontrole.ok, `${w} ${pad}`)
+        blizu(b.model.mere.osaDonja(0), 0.04)
+        blizu(b.model.mere.donjaIvica(0), a.model.mere.donjaIvica(0)) // gornji pojas leži na istoj visini
+        if (gornji.debljina === donji.debljina) for (const g of ['gornji', 'donji', 'ispuna']) {
+          const u = (r) => r.tabela.find((t) => t.grupa === g).sneg.u
+          assert.ok(u(b) < u(a), `${w} ${pad} ${g}`)
+        }
+      }
+    }
+  }
 })

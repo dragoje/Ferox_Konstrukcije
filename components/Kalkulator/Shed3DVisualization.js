@@ -7,9 +7,12 @@ import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { OrbitControls, Line, Html, Grid } from '@react-three/drei'
 import { getVisineParalelne, TIPOVI_ZATEGA, getResetkaGeometrija, getResetkeDelovi, getVisinaKrova, uvlacenjeStubova, prepustPojasa, getBrojRoznjacaPrepusta, getSirinaIzmedjuZidova } from '@/lib/kalkulacija'
 import Crtez2D, { nacrtajBinder } from './Crtez2D'
+import StatikaCrtez2D, { getRam, nacrtajRam } from './StatikaCrtez2D'
+import { pripremiSnimak, nacrtajKadarSnimka, vremeKadra } from './statikaVideo'
 import StatikaScena, { bojaIskoriscenosti, PUNO_OPTERECENJE } from './StatikaScena'
-import { StatikaOpterecenja, StatikaRezultati, kgNaKrovu } from './StatikaPanel'
-import { parseProfileM, getBinderMere, getBinderStubPositions, getIspunaBindera, getIspunaParalelne, getMestaRoznjaca, getKomadiRoznjace, opisKomadaRoznjace } from '@/lib/halaGeometrija'
+import { kgNaKrovu } from './StatikaPanel'
+import StatikaEkran from './StatikaEkran'
+import { parseProfileM, getBinderMere, getDonjiPojas, getBinderStubPositions, getIspunaBindera, getIspunaParalelne, getMestaRoznjaca, getKomadiRoznjace, opisKomadaRoznjace } from '@/lib/halaGeometrija'
 import { Deo, MontazaKontekst, MontazaSat, MontazaKomande, getPlanMontaze, getFazaIndex } from './Montaza'
 import { VideoNapredak, VideoGotov } from './VideoMontaze'
 import { VIDEO, getMereVidea, napraviVideo } from '@/lib/montazaVideo'
@@ -213,7 +216,7 @@ const getBinderDelovi = (...arg) => getBinderTacke(...arg).map((d) => ({ ...d, g
 
 function getBinderTacke(width, padKrova, profili, stubPositions, prepust = { napred: 0, pozadi: 0 }, paralelno = null) {
   const mere = paralelno?.mere || getBinderMere(width, padKrova, profili)
-  const { H, W, a, ugao, smer, donjaIvica } = mere
+  const { H, Hd, W, a, ugao, smer, donjaIvica } = mere
   const glavni = (tacke) => ({ tacke, sirina: W, boja: VIS_COLORS.binderMain })
   if (mere.paralelna) {
     const { donjeDno, vrhDonjeg, gornjaIvica } = mere
@@ -242,7 +245,7 @@ function getBinderTacke(width, padKrova, profili, stubPositions, prepust = { nap
     }
     return delovi
   }
-  const delovi = [glavni([[-a, 0], [a, 0], [a, H], [-a, H]])]
+  const delovi = [glavni([[-a, 0], [a, 0], [a, Hd], [-a, Hd]])]
 
   // Gornji pojas od strehe do vrha
   const pojas = (streha, vrh) => {
@@ -254,7 +257,7 @@ function getBinderTacke(width, padKrova, profili, stubPositions, prepust = { nap
   }
   if (padKrova === 1) {
     pojas(-a - prepust.pozadi, a + prepust.napred)
-    delovi.push(glavni([[a - H, H], [a, H], [a, donjaIvica(a)], [a - H, donjaIvica(a - H)]]))
+    delovi.push(glavni([[a - H, Hd], [a, Hd], [a, donjaIvica(a)], [a - H, donjaIvica(a - H)]]))
   } else {
     pojas(-a - prepust.pozadi, 0)
     pojas(a + prepust.napred, 0)
@@ -268,17 +271,17 @@ function getBinderTacke(width, padKrova, profili, stubPositions, prepust = { nap
   for (const { z, glavna } of vertikale) {
     if (glavna) continue // nacrtana uz pojaseve
     const [l, d] = [z - w / 2, z + w / 2]
-    ispuna([[l, H], [d, H], [d, donjaIvica(d)], ...(l < 0 && d > 0 && padKrova === 2 ? [[0, donjaIvica(0)]] : []), [l, donjaIvica(l)]])
+    ispuna([[l, Hd], [d, Hd], [d, donjaIvica(d)], ...(l < 0 && d > 0 && padKrova === 2 ? [[0, donjaIvica(0)]] : []), [l, donjaIvica(l)]])
   }
 
   // Dijagonale: od dna niže vertikale do vrha sledeće više, rez uz pojaseve
   for (const { z1, z2 } of dijagonale) {
-    const [dz, dy] = [z2 - z1, donjaIvica(z2) - H]
+    const [dz, dy] = [z2 - z1, donjaIvica(z2) - Hd]
     const L = Math.hypot(dz, dy)
     const nagib = Math.tan(ugao) * smer((z1 + z2) / 2)
     const ivica = (pomak) => {
-      const [z0, y0] = [z1 - (dy / L) * pomak, H + (dz / L) * pomak]
-      const dole = (H - y0) / dy
+      const [z0, y0] = [z1 - (dy / L) * pomak, Hd + (dz / L) * pomak]
+      const dole = (Hd - y0) / dy
       const gore = (donjaIvica(z2) + nagib * (z0 - z2) - y0) / (dy - nagib * dz)
       return [[z0 + dole * dz, y0 + dole * dy], [z0 + gore * dz, y0 + gore * dy]]
     }
@@ -761,7 +764,9 @@ function getCrtez({
     },
     legenda: [
       { tekst: `Stub ${stubTip.replace('x', '×')}${binder.paralelna && stubTipVisi && stubTipVisi !== stubTip ? `, viši ${stubTipVisi.replace('x', '×')}` : ''}`, boja: VIS_COLORS.post },
-      binderProfili[0] && { tekst: `Pojasevi ${naziv(binderProfili[0])}`, boja: VIS_COLORS.binderMain },
+      ...(getDonjiPojas(binderProfili) === binderProfili[0]
+        ? [binderProfili[0] && { tekst: `Pojasevi ${naziv(binderProfili[0])}`, boja: VIS_COLORS.binderMain }]
+        : [{ tekst: `Gornji pojas ${naziv(binderProfili[0])}`, boja: VIS_COLORS.binderMain }, { tekst: `Donji pojas ${naziv(getDonjiPojas(binderProfili))}`, boja: VIS_COLORS.binderMain }]),
       binderProfili[1] && { tekst: `Ispuna ${naziv(binderProfili[1])}`, boja: VIS_COLORS.binderCross },
       { tekst: `Rožnjače ${roznjacaTip.replace('x', '×')}×2,8, ${roznjace.length} kom`, boja: VIS_COLORS.purlin },
     ].filter(Boolean),
@@ -1445,6 +1450,27 @@ function VideoRegistrar({ onVideoReady, labelsRef }) {
 }
 
 // Registruje funkciju koja od trenutnog kadra pravi gotovu sliku: pozadina, scena, kote i tabla sa dimenzijama
+// Kadar po kadar iz 3D scene, za snimak opterećenja: pocni(širina u px) → kadar() → kraj()
+function KadroviRegistrar({ kadroviRef }) {
+  const get = useThree((s) => s.get)
+  useEffect(() => {
+    let sat = 0
+    let ratio = 1
+    kadroviRef.current = {
+      pocni: (sirina) => {
+        const { gl, size, setFrameloop } = get()
+        ratio = gl.getPixelRatio()
+        sat = 0
+        setFrameloop('never')
+        gl.setPixelRatio(sirina / size.width)
+      },
+      kadar: () => { sat += 1 / VIDEO.fps; get().advance(sat); return get().gl.domElement },
+      kraj: () => { get().gl.setPixelRatio(ratio); get().setFrameloop('always') },
+    }
+  }, [get, kadroviRef])
+  return null
+}
+
 function CaptureRegistrar({ onCaptureReady, labelsRef }) {
   const { gl, scene, camera, size } = useThree()
 
@@ -1521,6 +1547,9 @@ export default function Shed3DVisualization({
   setAnaliza,
   varijanteStubova = null,
   rezultatiVarijanti = {},
+  statikaKartica,
+  setStatikaKartica,
+  slikaStanje = null, // stanje kopiranja, kao u onKopija
   akcijeRef = null, // { kopirajSliku, napraviVideo } za dugmad van scene
   onKopija = null, // 'pravim' | 'gotovo' | 'greska' | null
   montaza,
@@ -1535,6 +1564,8 @@ export default function Shed3DVisualization({
   const captureFnRef = useRef(null)
   const labelsRef = useRef([])
   const opisSlikeRef = useRef(null)
+  const ramRef = useRef(null) // { ram, rezim, uvecanje } dok je na ekranu 2D binder pod opterećenjem
+  const tRef = useRef(0) // mesto u animaciji opterećenja
   const [view, setView] = useState('iso')
   const [refitCount, setRefitCount] = useState(0)
   const [oblogaPrikaz, setOblogaPrikaz] = useState(null) // null = samo konstrukcija, inače 'panel' ili 'lim'
@@ -1549,14 +1580,14 @@ export default function Shed3DVisualization({
   const dimenzijeTekst = `${length} × ${width} × ${height} m`
   const opisTekst = `D × Š × V · ${padKrova === 1 ? 'jedna voda' : 'dve vode'}`
 
-  // 2D binder: ravan crtež preko scene, osim dok traje analiza ili montaža
+  // 2D binder: ravan crtež preko scene; u analizi se crta isti ram pod opterećenjem (StatikaCrtez2D), a u montaži ostaje 3D
   const crtezKljuc = JSON.stringify({
     width, height, padKrova, brojRoznjacaPoBinderu, binderProfili, stubTip, roznjacaTip, resetkeStrane, resetkeOse, stubTipResetke, streha, binderVisinaCm, binderSaStrane, stubTipVisi,
   })
   const crtez = useMemo(() => (view === 'front' && !analiza && !montaza ? getCrtez(JSON.parse(crtezKljuc)) : null), [view, analiza, montaza, crtezKljuc])
 
   const captureFullImage = useCallback(async () => {
-    if (crtez && containerRef.current) {
+    if ((crtez || ramRef.current) && containerRef.current) {
       await document.fonts?.ready
       const logo = await ucitajLogo()
       const { fontFamily } = getComputedStyle(containerRef.current)
@@ -1565,10 +1596,11 @@ export default function Shed3DVisualization({
       platno.width = w
       platno.height = h
       const ctx = platno.getContext('2d')
-      nacrtajBinder(ctx, w, h, crtez, { font: fontFamily, gore: 90, dole: 215 })
+      if (ramRef.current) nacrtajRam(ctx, w, h, ramRef.current.ram, { ...ramRef.current, font: fontFamily, t: tRef.current, gore: 90, dole: 215 })
+      else nacrtajBinder(ctx, w, h, crtez, { font: fontFamily, gore: 90, dole: 215 })
       ctx.scale(4, 4)
       if (logo) drawLogo(ctx, logo, w / 4, h / 4)
-      drawInfoBox(ctx, w / 4, h / 4, 0.75, fontFamily, { dimenzije: dimenzijeTekst, opis: opisTekst })
+      drawInfoBox(ctx, w / 4, h / 4, 0.75, fontFamily, { dimenzije: dimenzijeTekst, opis: opisSlikeRef.current || opisTekst })
       return platno.toDataURL('image/png')
     }
     if (!captureFnRef.current || !containerRef.current) return null
@@ -1607,24 +1639,30 @@ export default function Shed3DVisualization({
   const imaResetke = resetkeStrane > 0 && resetkeOse?.length > 1
 
   // --- Statička analiza ---
-  const [rezim, setRezim] = useState('sneg') // 'sneg' | 'vetar' | 'oba'
+  const [rezim, setRezim] = useState('oba') // 'sneg' | 'vetar' | 'oba'
   const [smerVetra, setSmerVetra] = useState('najgori')
   const [uvecanoPrikazano, setUvecanoPrikazano] = useState(true)
   const [pusteno, setPusteno] = useState(true)
   const pustenoRef = useRef(true)
-  const tRef = useRef(0)
   const klizacRef = useRef(null)
   const stanjeRef = useRef(null)
   pustenoRef.current = pusteno
   const { rez, lib, greska, racuna } = statika || {}
-  const prikaz = useMemo(
-    () => (analiza && rez && lib ? lib.pripremiPrikaz(rez, rezim, rezim === 'sneg' || smerVetra === 'najgori' ? null : smerVetra) : null),
-    [analiza, rez, lib, rezim, smerVetra]
-  )
+  // Sa čela se vidi samo savijanje popreko, pa 2D prikaz za najgori pravac bira između dva poprečna
+  const samoPopreko = view === 'front' && rezim !== 'sneg' && smerVetra === 'najgori'
+  const prikaz = useMemo(() => {
+    if (!analiza || !rez || !lib) return null
+    if (samoPopreko) return ['z+', 'z-'].map((s) => lib.pripremiPrikaz(rez, rezim, s)).reduce((a, b) => (b.maxU > a.maxU ? b : a))
+    return lib.pripremiPrikaz(rez, rezim, rezim === 'sneg' || smerVetra === 'najgori' ? null : smerVetra)
+  }, [analiza, rez, lib, rezim, smerVetra, samoPopreko])
+  const stubPopreko = samoPopreko && prikaz ? prikaz.uPuno.reduce((b, u, e) => (rez.model.stapovi[e].grupa === 'stub' ? Math.max(b, u) : b), 0) : 0
+  const uzduzStub = rez && rezim !== 'sneg' ? rez.tabela.find((r) => r.grupa === 'stub')?.[rezim]?.u || 0 : 0
   const prikaziAnalizu = analiza && rez && prikaz
+  const ram = useMemo(() => (prikaz && rez && view === 'front' ? getRam(rez, prikaz) : null), [prikaz, rez, view])
+  const najveciPomeraj = ram?.maxPomeraj ?? prikaz?.maxPomeraj
   // Najveće pomeranje se crta kao oko 5 % veličine hale
   const uvecanje = prikaz && uvecanoPrikazano
-    ? Math.max(1, Math.round((0.05 * Math.min(width, 12)) / Math.max(1e-5, prikaz.maxPomeraj)))
+    ? Math.max(1, Math.round((0.05 * Math.min(width, 12)) / Math.max(1e-5, najveciPomeraj)))
     : 1
   const udari = rez && lib ? Math.round(lib.udarKmh(rez.model.qp)) : null
   const natpisAnalize = [
@@ -1636,11 +1674,12 @@ export default function Shed3DVisualization({
     if (stanjeRef.current) {
       stanjeRef.current.textContent = [
         rezim !== 'vetar' && `Sneg ${Math.round(kS * 100)}%`,
-        rezim !== 'sneg' && `Vetar ${Math.round(Math.max(0, kW) * 100)}%`,
-      ].filter(Boolean).join(' · ')
+        rezim !== 'sneg' && `${rezim === 'oba' ? 'vetar' : 'Vetar'} ${Math.round(Math.max(0, kW) * 100)}%`,
+      ].filter(Boolean).join(', ')
     }
   }, [rezim])
   opisSlikeRef.current = prikaziAnalizu ? natpisAnalize : null
+  ramRef.current = prikaziAnalizu && ram ? { ram, rezim, uvecanje } : null
   const najgoriNatpis = useMemo(() => {
     if (!prikaz || !rez) return null
     const d = prikaz.delovi.filter((x) => x.e === prikaz.najgoriStap)
@@ -1681,14 +1720,22 @@ export default function Shed3DVisualization({
     if (montazaKlizac.current && document.activeElement !== montazaKlizac.current) montazaKlizac.current.value = String(t / plan.ukupno)
     setKorak(getFazaIndex(plan, t))
   }, [plan])
-  useEffect(() => { tRef.current = 0; setPusteno(true) }, [analiza])
+  // Pri otvaranju se pušta teret koji je halu najviše opteretio, u pogledu koji ima smisla za savijanje
+  useEffect(() => {
+    tRef.current = 0
+    setPusteno(true)
+    if (!analiza) return
+    if (view === 'side' || view === 'top') selectView('iso')
+    if (rez) setRezim(['oba', 'sneg', 'vetar'].reduce((b, k) => (rez.najgori[k].u > rez.najgori[b].u + 0.005 ? k : b)))
+  }, [analiza]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { montazaT.current = 0; setMontazaPustena(true) }, [montaza])
   const fazaMontaze = plan.faze[Math.min(korak, plan.faze.length - 1)]
   if (montaza) opisSlikeRef.current = `Montaža · ${Math.min(korak, plan.faze.length - 1) + 1}. ${fazaMontaze.naziv.toLowerCase()}`
 
   // --- Video montaže za slanje kupcu ---
   const videoFnRef = useRef(null)
-  const [video, setVideo] = useState({ stanje: 'nema' }) // 'nema' | 'pravi' (napredak) | 'gotov' (blob, ime) | 'greska' (poruka)
+  const kadroviRef = useRef(null)
+  const [video, setVideo] = useState({ stanje: 'nema' }) // vrsta: 'montaza' | 'statika'; 'nema' | 'pravi' (napredak) | 'gotov' (blob, ime) | 'greska' (poruka)
   const registrujVideo = useCallback((fn) => { videoFnRef.current = fn }, [])
   const videoKljuc = JSON.stringify([
     planUlaz, length, width, height, padKrova, stubTip, roznjacaTip, binderProfili, resetkeOse, resetkaProfili, resetkaVisinaCm, stubTipResetke,
@@ -1698,7 +1745,45 @@ export default function Shed3DVisualization({
   const zapocniVideo = () => {
     setAnaliza(false)
     setMontaza(true)
-    setVideo({ stanje: 'pravi', napredak: 0 })
+    setVideo({ stanje: 'pravi', napredak: 0, vrsta: 'montaza' })
+  }
+  const zapocniVideoStatike = () => { setPusteno(false); setVideo({ stanje: 'pravi', napredak: 0, vrsta: 'statika' }) }
+  // Snimak opterećenja: hala iz pogleda koji je na ekranu, a ispod nje šta drži za najgori pravac vetra
+  const snimiStatiku = async ({ fontFamily, logo, signal, naNapredak }) => {
+    const celo = lib.pripremiPrikaz(rez, rezim, null)
+    const snimak = pripremiSnimak({
+      rez, puno: celo.uPuno, pocetno: celo.uPocetno, rezim, GRUPE: lib.GRUPE, sneg: kgNaKrovu(podesavanja.sk), vetar: udari,
+      naslov: `Hala ${length} × ${width} × ${height} m`.replace(/\./g, ','), mesto: podesavanja.mesto || 'Teret',
+    })
+    const platno = document.createElement('canvas')
+    platno.width = snimak.mere.w
+    platno.height = snimak.mere.h
+    const ctx = platno.getContext('2d', { alpha: false })
+    const crtajSliku = (t) => (c, w, h) => {
+      if (ram) { nacrtajRam(c, w, h, ram, { font: fontFamily, rezim, t, uvecanje, bezSpiska: true, gore: 30 }); return }
+      const g = c.createLinearGradient(0, 0, 0, h)
+      g.addColorStop(0, BACKGROUND_TOP)
+      g.addColorStop(1, BACKGROUND_BOTTOM)
+      c.fillStyle = g
+      c.fillRect(0, 0, w, h)
+      tRef.current = t
+      const slika = kadroviRef.current.kadar()
+      const k = Math.max(w / slika.width, h / slika.height)
+      c.drawImage(slika, (w - slika.width * k) / 2, (h - slika.height * k) / 2, slika.width * k, slika.height * k)
+    }
+    const brojKadrova = Math.round((snimak.pokret + snimak.zadrzi) * VIDEO.fps)
+    if (!ram) kadroviRef.current.pocni(snimak.mere.w)
+    try {
+      return await napraviVideo({
+        canvas: platno, brojKadrova, signal, naNapredak,
+        crtaj: (i) => {
+          const t = vremeKadra(snimak, i / VIDEO.fps)
+          nacrtajKadarSnimka(ctx, snimak, { t, font: fontFamily, logo, uvecanje, crtajSliku: crtajSliku(t), opisSlike: ram && `Binder ${ram.broj + 1} od ${ram.ukupno}, najopterećeniji` })
+        },
+      })
+    } finally {
+      if (!ram) kadroviRef.current.kraj()
+    }
   }
   if (akcijeRef) akcijeRef.current = { kopirajSliku: handleCopyToClipboard, napraviVideo: zapocniVideo }
   useEffect(() => { if (praviVideo) setMontazaPustena(false) }, [praviVideo])
@@ -1711,20 +1796,28 @@ export default function Shed3DVisualization({
         await document.fonts?.ready
         const logo = await ucitajLogo()
         const { fontFamily } = getComputedStyle(containerRef.current)
-        const blob = await videoFnRef.current({
+        const statikaVideo = video.vrsta === 'statika'
+        const blob = await (statikaVideo ? snimiStatiku : videoFnRef.current)({
           plan, tRef: montazaT, fontFamily, logo, signal: prekid.signal,
           info: { dimenzije: dimenzijeTekst, opis: opisTekst },
           naNapredak: (napredak) => setVideo((v) => (v.stanje === 'pravi' && Math.floor(napredak * 50) !== Math.floor(v.napredak * 50) ? { ...v, napredak } : v)),
         })
-        if (!prekid.signal.aborted) setVideo({ stanje: 'gotov', blob, ime: `Ferox hala ${length}x${width}x${height}.mp4` })
+        if (!prekid.signal.aborted) setVideo({ stanje: 'gotov', vrsta: video.vrsta, blob, ime: `Ferox hala ${length}x${width}x${height}${statikaVideo ? ' opterecenje' : ''}.mp4` })
       } catch (err) {
         console.error('Video:', err)
-        if (!prekid.signal.aborted) setVideo({ stanje: 'greska', poruka: err.message || 'Video nije uspeo.' })
+        if (!prekid.signal.aborted) setVideo({ stanje: 'greska', vrsta: video.vrsta, poruka: err.message || 'Video nije uspeo.' })
       }
     }, 900)
     return () => { prekid.abort(); clearTimeout(tajmer) }
   }, [praviVideo]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setVideo({ stanje: 'nema' }) }, [videoKljuc])
+  useEffect(() => { setVideo((v) => (v.vrsta === 'statika' ? { stanje: 'nema' } : v)) }, [rez, rezim, smerVetra, view, analiza])
+  const videoRezultat = (
+    <>
+      {video.stanje === 'gotov' && <VideoGotov blob={video.blob} ime={video.ime} onZatvori={() => setVideo({ stanje: 'nema' })} />}
+      {video.stanje === 'greska' && <p className="mt-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{video.poruka}</p>}
+    </>
+  )
 
   const bounds = getSceneBounds(length, width, height, padKrova, streha, (binderVisinaCm || 0) / 100)
   const fitKey = `${length}|${width}|${height}|${padKrova}|${binderVisinaCm}|${prepustPojasa(streha, 'napred')}|${prepustPojasa(streha, 'pozadi')}|${view}|${refitCount}`
@@ -1745,6 +1838,7 @@ export default function Shed3DVisualization({
           }}
         >
           <CaptureRegistrar onCaptureReady={registerCapture} labelsRef={labelsRef} />
+          <KadroviRegistrar kadroviRef={kadroviRef} />
           <VideoRegistrar onVideoReady={registrujVideo} labelsRef={labelsRef} />
           <Lights length={length} width={width} height={height} />
           <Ground length={length} width={width} />
@@ -1761,7 +1855,7 @@ export default function Shed3DVisualization({
           />
           <CameraRig bounds={bounds} viewDir={VIEWS[view].dir} viewFov={VIEWS[view].fov} fitKey={fitKey} controlsRef={controlsRef} />
 
-          {prikaziAnalizu ? (
+          {prikaziAnalizu ? !ram && (
             <>
               <Beton length={length} width={width} />
               <StatikaScena
@@ -1826,15 +1920,16 @@ export default function Shed3DVisualization({
           )}
         </Canvas>
         {crtez && <Crtez2D crtez={crtez} />}
+        {prikaziAnalizu && ram && <StatikaCrtez2D ram={ram} rezim={rezim} uvecanje={uvecanje} tRef={tRef} pustenoRef={pustenoRef} onTik={naTik} />}
         {analiza && (racuna || greska) && (
-          <div className="absolute inset-x-0 top-1/2 z-20 flex -translate-y-1/2 justify-center px-4">
+          <div className="absolute inset-x-0 top-1/2 z-[22] flex -translate-y-1/2 justify-center px-4">
             <p className={`rounded-lg border px-4 py-2 text-sm font-medium shadow-sm ${greska ? 'border-red-200 bg-red-50 text-red-800' : 'border-slate-200 bg-white text-slate-800'}`}>
               {greska ? `Proračun nije uspeo: ${greska}` : 'Računam...'}
             </p>
           </div>
         )}
-        {prikaziAnalizu && (
-          <div className="absolute left-4 top-4 z-20 text-xs font-medium text-black">
+        {prikaziAnalizu && !ram && (
+          <div className="pointer-events-none absolute left-4 top-4 z-[22] text-xs font-medium text-black">
             <div className="flex">
               {[0, 0.25, 0.5, 0.75, 0.95, 1.05, 1.6].map((u) => (
                 <span key={u} className="h-2 w-6" style={{ backgroundColor: `#${bojaIskoriscenosti(u).getHexString()}` }} />
@@ -1850,13 +1945,37 @@ export default function Shed3DVisualization({
           </p>
         )}
 
+        {prikaziAnalizu && (
+          <button type="button" aria-pressed={uvecanoPrikazano} onClick={() => setUvecanoPrikazano((v) => !v)} className="absolute right-3 top-3 z-[23] min-h-[36px] rounded-md bg-white/90 px-2.5 text-[13px] font-medium text-black ring-1 ring-inset ring-black/10">
+            {uvecanoPrikazano ? `Uveličano ${uvecanje}×` : 'Stvarno savijanje'}
+          </button>
+        )}
+        {analiza ? (
+          <div className="absolute inset-x-0 bottom-0 z-30 flex items-center gap-2 px-3 pb-3 lg:left-auto lg:right-0 lg:w-[460px]">
+            <button type="button" onClick={() => setPusteno((v) => !v)} aria-label={pusteno ? 'Pauza' : 'Pusti'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-black text-white">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden><path d={pusteno ? 'M3 2h3.500v12H3zM9.500 2H13v12H9.500z' : 'M4 1.800L14 8L4 14.200z'} /></svg>
+            </button>
+            <div className="flex h-11 min-w-0 flex-1 flex-col justify-center gap-1 rounded-md bg-white/90 px-3 ring-1 ring-inset ring-black/10">
+              <span ref={stanjeRef} className="truncate text-[13px] font-medium leading-none tabular-nums text-black" />
+              <input
+                ref={klizacRef} type="range" min="0" max={PUNO_OPTERECENJE} step="0.005" defaultValue="0" aria-label="Tok opterećenja"
+                onChange={(e) => { tRef.current = Number(e.target.value); setPusteno(false) }} onPointerUp={(e) => e.currentTarget.blur()} className="h-3 w-full accent-black"
+              />
+            </div>
+            <div role="group" aria-label="Pogled" className="flex shrink-0 overflow-hidden rounded-md bg-white/90 ring-1 ring-inset ring-black/10">
+              {[['iso', '3D'], ['front', '2D']].map(([key, ime]) => (
+                <button key={key} type="button" onClick={() => selectView(key)} aria-pressed={view === key} className={`h-11 w-11 text-[15px] font-semibold ${view === key ? 'bg-black text-white' : 'text-black'}`}>{ime}</button>
+              ))}
+            </div>
+          </div>
+        ) : (
         <div className="absolute inset-x-0 bottom-0 z-30 flex items-stretch gap-2 px-2 pb-2 lg:left-auto lg:right-0 lg:w-[460px]">
           <div role="group" aria-label="Pogled" className="flex min-w-0 flex-1 overflow-hidden rounded-md bg-white/90 ring-1 ring-inset ring-black/10">
             {Object.entries(VIEWS).map(([key, v]) => (
               <button key={key} type="button" onClick={() => selectView(key)} aria-pressed={view === key} className={izbor(view === key)}>{v.label}</button>
             ))}
           </div>
-          {!analiza && !crtez && (
+          {!crtez && (
             <button
               type="button"
               onClick={() => setOblogaPrikaz(obloge[(obloge.indexOf(oblogaPrikaz) + 1) % obloge.length])}
@@ -1868,75 +1987,26 @@ export default function Shed3DVisualization({
             </button>
           )}
         </div>
+        )}
       </div>
 
       {mestoAnalize && analiza && createPortal(
-        <>
-          <div role="group" aria-label="Opterećenje u animaciji" className="flex overflow-hidden rounded-md border border-gray-300">
-            {[['sneg', 'Sneg'], ['vetar', 'Vetar'], ['oba', 'Oba zajedno']].map(([key, label]) => (
-              <button key={key} type="button" onClick={() => { setRezim(key); tRef.current = 0; setPusteno(true) }} aria-pressed={rezim === key} className={izbor(rezim === key)}>{label}</button>
-            ))}
-          </div>
-          {rezim !== 'sneg' && (
-            <label className="mt-3 flex items-center justify-between gap-3 text-sm text-gray-700">
-              Vetar duva
-              <select value={smerVetra} onChange={(e) => { setSmerVetra(e.target.value); tRef.current = 0 }} className="min-h-[44px] rounded-md border border-gray-300 bg-white px-2 text-base text-black">
-                <option value="najgori">iz najgoreg pravca</option>
-                {Object.entries(PUNI_NAZIV).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </label>
-          )}
-          {prikaziAnalizu && (
-        <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setPusteno((v) => !v)}
-              className="min-h-[40px] w-20 shrink-0 rounded-lg bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800"
-            >
-              {pusteno ? 'Pauza' : 'Pusti'}
-            </button>
-            <input
-              ref={klizacRef}
-              type="range"
-              min="0"
-              max="1"
-              step="0.005"
-              defaultValue="0"
-              aria-label="Tok opterećenja"
-              onChange={(e) => { tRef.current = Number(e.target.value); setPusteno(false) }}
-              onPointerUp={(e) => e.currentTarget.blur()}
-              className="h-2 min-w-0 flex-1 accent-slate-900"
-            />
-            <button
-              type="button"
-              onClick={() => { tRef.current = PUNO_OPTERECENJE; setPusteno(false) }}
-              className="min-h-[40px] shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
-            >
-              Puno
-            </button>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-slate-600">
-            <span ref={stanjeRef} className="tabular-nums" />
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input type="checkbox" checked={uvecanoPrikazano} onChange={(e) => setUvecanoPrikazano(e.target.checked)} className="h-4 w-4 accent-slate-900" />
-              {uvecanoPrikazano && uvecanje > 1
-                ? <span>Savijanje je na slici <b>uveličano {uvecanje} puta</b>, stvarno je do {(prikaz.maxPomeraj * 100).toFixed(1).replace('.', ',')} cm</span>
-                : 'Uveličaj savijanje'}
-            </label>
-          </div>
-        </div>
-          )}
-          <div className="mt-4">
-            <StatikaOpterecenja p={podesavanja} setP={setPodesavanja} otvorena={rez ? !rez.model.zatvorena : true} imaLetve={Boolean(letve)} visina={height + (rez ? rez.model.mere.vrh + rez.model.purlinH : 0)} />
-          </div>
-          {prikaziAnalizu && <StatikaRezultati rez={rez} GRUPE={lib.GRUPE} udarKmh={lib.udarKmh} p={podesavanja} varijante={varijanteStubova} rezultatiVarijanti={rezultatiVarijanti} />}
-        </>, mestoAnalize)}
+        <StatikaEkran
+          rez={rez} lib={lib} greska={greska} p={podesavanja} setP={setPodesavanja} imaLetve={Boolean(letve)}
+          visina={height + (rez ? rez.model.mere.vrh + rez.model.purlinH : 0)}
+          rezim={rezim} onRezim={(k) => { setRezim(k); tRef.current = 0; setPusteno(true) }}
+          smerVetra={smerVetra} onSmer={(v) => { setSmerVetra(v); tRef.current = 0 }} smerovi={PUNI_NAZIV}
+          napomenaSlike={prikaziAnalizu && samoPopreko && uzduzStub > stubPopreko + 0.005
+            ? `Na 2D slici vetar duva popreko na halu, jer se samo to savijanje vidi sa čela. Kad duva duž hale, stubovi su još opterećeniji: ${Math.round(uzduzStub * 100)}%.` : null}
+          kartica={statikaKartica} setKartica={setStatikaKartica} varijante={varijanteStubova} rezultati={rezultatiVarijanti}
+          onSlika={handleCopyToClipboard} slikaStanje={slikaStanje} pravimSnimak={praviVideo}
+          onSnimak={() => { window.scrollTo({ top: 0 }); zapocniVideoStatike() }}
+          snimak={video.vrsta === 'statika' && (video.stanje === 'gotov' || video.stanje === 'greska') ? videoRezultat : null}
+        />, mestoAnalize)}
 
       {mestoMontaze && createPortal(
         <>
-          {video.stanje === 'gotov' && <VideoGotov blob={video.blob} ime={video.ime} onZatvori={() => setVideo({ stanje: 'nema' })} />}
-          {video.stanje === 'greska' && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{video.poruka}</p>}
+          {video.vrsta === 'montaza' && videoRezultat}
           {montaza && !praviVideo && (
             <MontazaKomande plan={plan} korak={korak} pusteno={montazaPustena} setPusteno={setMontazaPustena} tRef={montazaT} klizacRef={montazaKlizac} />
           )}

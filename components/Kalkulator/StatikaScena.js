@@ -25,6 +25,12 @@ export function tokOpterecenja(rezim, t) {
   if (rezim === 'vetar') return { sneg: 0, vetar: meko(t / 0.4) * (t < 0.4 || t > 0.86 ? 1 : udar(t)) * spusti, pada: false }
   return { sneg: meko(t / 0.4) * spusti, vetar: meko((t - 0.45) / 0.25) * (t < 0.7 || t > 0.86 ? 1 : udar(t)) * spusti, pada: t > 0.01 && t < 0.4 }
 }
+/** Iskorišćenost štapa u toku animacije: u0 bez opterećenja, uSneg pod samim snegom, puno pod celim opterećenjem */
+export function iskoriscenostUToku(rezim, kS, kW, u0, uSneg, puno) {
+  if (rezim === 'sneg') return u0 + kS * (puno - u0)
+  if (rezim === 'vetar') return u0 + kW * (puno - u0)
+  return (u0 + kS * (uSneg - u0)) * (1 - kW) + kW * puno
+}
 export const TRAJANJE = { sneg: 9, vetar: 9, oba: 13 }
 export const PUNO_OPTERECENJE = 0.88 // mesto na traci gde je opterećenje puno
 
@@ -128,11 +134,7 @@ export default function StatikaScena({ rez, prikaz, rezim, uvecanje, tRef, puste
       w.M.makeBasis(w.ex.multiplyScalar(L * 1.01), w.ey.multiplyScalar(g.H), w.ez.multiplyScalar(g.B))
       w.M.setPosition((w.a.x + w.b.x) / 2, (w.a.y + w.b.y) / 2, (w.a.z + w.b.z) / 2)
       mesh.setMatrixAt(i, w.M)
-      const u0 = prikaz.uPocetno[d.e]
-      const puno = prikaz.uPuno[d.e]
-      const u = rezim === 'sneg' ? u0 + kS * (puno - u0)
-        : rezim === 'vetar' ? u0 + kW * (puno - u0)
-          : (u0 + kS * (uSneg[d.e] - u0)) * (1 - kW) + kW * puno
+      const u = iskoriscenostUToku(rezim, kS, kW, prikaz.uPocetno[d.e], uSneg[d.e], prikaz.uPuno[d.e])
       mesh.setColorAt(i, bojaIskoriscenosti(u, w.c))
     }
     mesh.instanceMatrix.needsUpdate = true

@@ -37,7 +37,7 @@ export function useStatika(ulaz, podesavanja, odlaganje) {
 /**
  * Isti proračun za više varijanti ({ kljuc, kandidati: [{ ulaz }] }), jedna po jedna da se ekran ne zaledi.
  * Kod više kandidata uzima se prvi koji prolazi, a ako nijedan ne prolazi, poslednji. Vraća { [kljuc]: { u, pomak, izbor } }; u obuhvata
- * glavne stubove, a kod varijante sa zategama i njih i kalkanske stubove.
+ * glavne stubove, kod varijante sa zategama i kalkanske stubove, a kod vrsta 'binder' i 'roznjaca' samo njih.
  */
 export function useVarijante(varijante, podesavanja, lib) {
   const [stanje, setStanje] = useState({ za: null, rez: {} })
@@ -48,14 +48,14 @@ export function useVarijante(varijante, podesavanja, lib) {
     const rez = {}
     const sledeca = (i, k) => {
       if (i >= varijante.length) return
-      const { kljuc: ime, kandidati, zatege } = varijante[i]
+      const { kljuc: ime, kandidati, zatege, vrsta } = varijante[i]
       let gotovo = true
       try {
         const r = pokreni(lib, kandidati[k].ulaz, podesavanja)
-        const grupe = zatege ? ['stub', 'kalkanski', 'zatega'] : ['stub']
+        const grupe = vrsta === 'binder' ? ['gornji', 'donji', 'ispuna'] : vrsta === 'roznjaca' ? ['roznjaca'] : zatege ? ['stub', 'kalkanski', 'zatega'] : ['stub']
         const u = Math.max(0, ...r.tabela.filter((t) => grupe.includes(t.grupa)).flatMap((t) => ['sneg', 'vetar', 'oba'].map((x) => t[x]?.u || 0)))
         gotovo = u <= 1 || k === kandidati.length - 1
-        if (gotovo) rez[ime] = { u, pomak: r.ugibi.stub.mm, izbor: k }
+        if (gotovo) rez[ime] = { u, pomak: r.ugibi[vrsta].mm, izbor: k }
       } catch (err) {
         console.error('Varijanta:', err)
         rez[ime] = null

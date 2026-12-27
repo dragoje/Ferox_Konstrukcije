@@ -137,6 +137,7 @@ export const STUBOVI_KALKAN_MANJI = {
  * Metri pojasa su kupljene šipke za celu halu podeljene na bindere: iz jedne šipke ide onoliko dopuna koliko stane,
  * a ostatak kraći od 2 m je otpad koji se plaća. Ispuna je isto sečena iz šipki od 6 m za celu halu;
  * kod dva dela na slemenu su dve vertikale (po jedna na svakoj polovini).
+ * Prvi profil je pojas (oba, ili samo gornji ako postoji i profil sa ulogom 'donji'), drugi je ispuna.
  *   13 m: 24 + 3   15 m: 24 + 8   17 m: 24 + 12 (po dve dopune iz šipke, otpad 1,0 i 0,7 m)
  */
 export const BINDERI_PO_SIRINI = {
@@ -194,6 +195,16 @@ export const BINDERI_PO_SIRINI = {
       profili: [
         { tip: '80x80', debljina: '3.8mm', duzina: 12 },
         { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+      ],
+      roznjace: { '1': 7, '2': 8 },
+    },
+    { // samo gornji pojas je viši; masa = standardna + razlika profila na metrima gornjeg pojasa
+      nosivost: 'Gornji 100',
+      masa: 120,
+      profili: [
+        { tip: '100x60', debljina: '2.8mm', duzina: 6 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 6 },
+        { tip: '80x60', debljina: '2.8mm', duzina: 6, uloga: 'donji' },
       ],
       roznjace: { '1': 7, '2': 8 },
     },
@@ -255,6 +266,16 @@ export const BINDERI_PO_SIRINI = {
       ],
       roznjace: { '1': 9, '2': 10 },
     },
+    { // samo gornji pojas je viši; masa = standardna + razlika profila na metrima gornjeg pojasa
+      nosivost: 'Gornji 100',
+      masa: 170,
+      profili: [
+        { tip: '100x60', debljina: '2.8mm', duzina: 9 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 14 },
+        { tip: '80x60', debljina: '2.8mm', duzina: 9, uloga: 'donji' },
+      ],
+      roznjace: { '1': 9, '2': 10 },
+    },
   ],
   '9': [
     {
@@ -310,6 +331,26 @@ export const BINDERI_PO_SIRINI = {
       profili: [
         { tip: '100x80', debljina: '3.8mm', duzina: 24 },
         { tip: '40x40', debljina: '3.8mm', duzina: 16 },
+      ],
+      roznjace: { '1': 11, '2': 12 },
+    },
+    { // samo gornji pojas je viši; masa = standardna + razlika profila na metrima gornjeg pojasa
+      nosivost: 'Gornji 100',
+      masa: 225,
+      profili: [
+        { tip: '100x60', debljina: '2.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 16 },
+        { tip: '80x60', debljina: '3.8mm', duzina: 12, uloga: 'donji' },
+      ],
+      roznjace: { '1': 11, '2': 12 },
+    },
+    { // samo gornji pojas je viši; masa = standardna + razlika profila na metrima gornjeg pojasa
+      nosivost: 'Gornji 100',
+      masa: 255,
+      profili: [
+        { tip: '100x60', debljina: '3.8mm', duzina: 12 },
+        { tip: '40x40', debljina: '2.8mm', duzina: 16 },
+        { tip: '80x60', debljina: '3.8mm', duzina: 12, uloga: 'donji' },
       ],
       roznjace: { '1': 11, '2': 12 },
     },

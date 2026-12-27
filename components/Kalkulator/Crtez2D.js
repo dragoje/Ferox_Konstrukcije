@@ -118,30 +118,8 @@ export function nacrtajBinder(ctx, w, h, crtez, { font, prikaz = { k: 1, x: 0, y
   }
 }
 
-/** Crtež preko cele scene. Dodir uvećava na tom mestu, prevlačenje pomera, dva prsta uvećavaju, ponovni dodir vraća. */
-export default function Crtez2D({ crtez, dole = 60 }) {
-  const platno = useRef(null)
-  const stanje = useRef({ k: 1, x: 0, y: 0 })
-  const crtajRef = useRef(() => {})
-
-  useEffect(() => {
-    const el = platno.current
-    crtajRef.current = () => {
-      const { clientWidth: w, clientHeight: h } = el
-      const r = Math.min(3, window.devicePixelRatio || 1)
-      el.width = w * r
-      el.height = h * r
-      const ctx = el.getContext('2d')
-      ctx.scale(r, r)
-      nacrtajBinder(ctx, w, h, crtez, { font: getComputedStyle(el).fontFamily, prikaz: stanje.current, dole, gore: 10, uputstvo: stanje.current.k > 1 ? 'Dodirni za ceo ram' : 'Dodirni da uveličaš' })
-    }
-    crtajRef.current()
-    document.fonts?.ready.then(() => crtajRef.current())
-    const ro = new ResizeObserver(() => crtajRef.current())
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [crtez, dole])
-
+/** Dodir uvećava na tom mestu, prevlačenje pomera, dva prsta uvećavaju, ponovni dodir vraća. stanje: ref sa { k, x, y } */
+export function usePokretiCrteza(platno, stanje, crtajRef) {
   useEffect(() => {
     const el = platno.current
     const prsti = new Map()
@@ -199,7 +177,34 @@ export default function Crtez2D({ crtez, dole = 60 }) {
       el.removeEventListener('pointercancel', gore)
       el.removeEventListener('wheel', tocak)
     }
-  }, [])
+  }, [platno, stanje, crtajRef])
+}
+
+/** Crtež preko cele scene */
+export default function Crtez2D({ crtez, dole = 60 }) {
+  const platno = useRef(null)
+  const stanje = useRef({ k: 1, x: 0, y: 0 })
+  const crtajRef = useRef(() => {})
+
+  useEffect(() => {
+    const el = platno.current
+    crtajRef.current = () => {
+      const { clientWidth: w, clientHeight: h } = el
+      const r = Math.min(3, window.devicePixelRatio || 1)
+      el.width = w * r
+      el.height = h * r
+      const ctx = el.getContext('2d')
+      ctx.scale(r, r)
+      nacrtajBinder(ctx, w, h, crtez, { font: getComputedStyle(el).fontFamily, prikaz: stanje.current, dole, gore: 10, uputstvo: stanje.current.k > 1 ? 'Dodirni za ceo ram' : 'Dodirni da uveličaš' })
+    }
+    crtajRef.current()
+    document.fonts?.ready.then(() => crtajRef.current())
+    const ro = new ResizeObserver(() => crtajRef.current())
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [crtez, dole])
+
+  usePokretiCrteza(platno, stanje, crtajRef)
 
   return <canvas ref={platno} role="img" aria-label="Crtež bindera sa čela hale. Dodir uvećava." className="absolute inset-0 z-[21] h-full w-full cursor-zoom-in touch-none bg-white" />
 }

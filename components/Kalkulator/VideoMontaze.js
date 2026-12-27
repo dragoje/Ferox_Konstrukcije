@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 export function VideoNapredak({ napredak, onPrekini }) {
   const posto = Math.round(napredak * 100)
   return (
-    <div className="absolute inset-0 z-30 flex items-end justify-center bg-slate-900/10 p-4">
+    <div className="absolute inset-0 z-[35] flex items-end justify-center bg-slate-900/10 p-4">
       <div className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-3 shadow-lg" role="status">
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm font-medium tabular-nums text-slate-900">Pravim video... {posto}%</p>

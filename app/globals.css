@@ -72,11 +72,15 @@ body {
 .scena {
   height: clamp(220px, 37svh, 380px);
 }
+.scena-statika {
+  height: clamp(250px, 42svh, 420px);
+}
 .red-naslov {
   scroll-margin-top: calc(clamp(220px, 37svh, 380px));
 }
 @media (min-width: 1024px) {
-  .scena {
+  .scena,
+  .scena-statika {
     height: 100vh;
   }
   .red-naslov {

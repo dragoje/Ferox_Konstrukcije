@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useRef } from 'react'
+import { Fragment, useState, useEffect, useRef, useLayoutEffect } from 'react'
 import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import jsPDF from 'jspdf'
@@ -13,7 +13,7 @@ import StuboviPlanView from './StuboviPlanView'
 import PoljaZidova from './PoljaZidova'
 import RasporedResetki from './RasporedResetki'
 import { OptionButtons, Stepper } from './ui'
-import { Presek, IzborKrova, Mere, Red, IzborProfila, Napomena, Grupa, DonjaTraka } from './novi'
+import { Presek, IzborKrova, Mere, Red, RedVeza, IzborProfila, Napomena, Grupa, DonjaTraka } from './novi'
 import {
   STUBOVI_PO_DUZINI,
   STUBOVI_KALKAN_MANJI,
@@ -60,6 +60,7 @@ import {
   izdrziPrepust,
 } from '@/lib/kalkulacija'
 import { addProjekat } from '@/lib/projektiStorage'
+import { getDonjiPojas } from '@/lib/halaGeometrija'
 
 const DEFAULT_CENA_PO_KG = 1.6
 const DEFAULT_CENA_MATERIJALA_PO_KG = 0.93 // 109 din/kg, decembar 2026
@@ -133,6 +134,7 @@ const parseDimenzije = (input) => {
   return { length, width, height }
 }
 
+const profilTekst = (st) => (st ? `${st.tip.replace('x', ' × ')} × ${parseFloat(st.debljina).toFixed(1).replace('.', ',')}` : 'nema')
 const profilOpis = (p) => `${p.tip}×${p.debljina}`
 const formatM = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2))
 
@@ -252,8 +254,34 @@ export default function Kalkulator() {
   // --- Statika i betonske stope ---
   const [podesavanjaStatike, setPodesavanjaStatike] = useState(POCETNA_PODESAVANJA)
   const [otvoren, setOtvoren] = useState(null) // koji je red u spisku otvoren
-  const analiza = otvoren === 'drzi'
-  const setAnaliza = (v) => setOtvoren(v ? 'drzi' : null)
+  // Statika je poseban ekran preko kalkulatora; dugme „nazad“ na telefonu ga zatvara
+  const [analiza, setAnaliza] = useState(false)
+  const [statikaKartica, setStatikaKartica] = useState('rezultat')
+  const podesavanjaPanel = useRef(null)
+  const skrol = useRef([0, 0])
+  const otvoriStatiku = () => {
+    skrol.current = [window.scrollY, podesavanjaPanel.current?.scrollTop || 0]
+    try { window.history.pushState({ ...window.history.state, statika: true }, '') } catch { /* bez istorije radi samo dugme na ekranu */ }
+    setStatikaKartica('rezultat')
+    setAnaliza(true)
+  }
+  const zatvoriStatiku = () => { if (window.history.state?.statika) window.history.back(); else setAnaliza(false) }
+  useEffect(() => {
+    // Posle osvežavanja strane kreće se od kalkulatora, pa stara oznaka ne sme da ostane
+    if (window.history.state?.statika) window.history.replaceState({ ...window.history.state, statika: false }, '')
+    const nazad = () => setAnaliza(Boolean(window.history.state?.statika))
+    window.addEventListener('popstate', nazad)
+    return () => window.removeEventListener('popstate', nazad)
+  }, [])
+  const bilaAnaliza = useRef(false)
+  useLayoutEffect(() => {
+    if (analiza) window.scrollTo(0, 0)
+    else if (bilaAnaliza.current) {
+      window.scrollTo(0, skrol.current[0])
+      if (podesavanjaPanel.current) podesavanjaPanel.current.scrollTop = skrol.current[1]
+    }
+    bilaAnaliza.current = analiza
+  }, [analiza])
   const [montaza, setMontaza] = useState(false)
   const setMontazaIOtvori = (v) => { setMontaza(v); if (v) setOtvoren('montaza') }
   const [mestoAnalize, setMestoAnalize] = useState(null)
@@ -297,10 +325,10 @@ export default function Kalkulator() {
   const binderVarijante = (paralelna ? paralelniBinderi : BINDERI_PO_SIRINI[widthCategory]) || []
   // Rešetka zakačena sa strane: stub ide do gornjeg pojasa, pa je duži od svetle visine
   const saStrane = paralelna && vezaBindera === 'strana' && !(strehaStrane !== 'bez' && strehaTip === 'uvuceni')
-  const binderData = getBinderSaDodatkom(
-    binderVarijante[Math.min(binderNivo, binderVarijante.length - 1)] || null,
-    paralelna && !saStrane ? POJAS_NA_VRHU_STUBA[widthCategory] : 0
-  )
+  // Dodatne varijante (viši gornji pojas) nema svaka širina; bez njih se vraća na standardnu, a ne na najskuplju
+  const binderIndex = binderNivo < binderVarijante.length ? binderNivo : binderNivo > 2 ? 0 : binderVarijante.length - 1
+  const sirovBinder = (v) => getBinderSaDodatkom(v || null, paralelna && !saStrane ? POJAS_NA_VRHU_STUBA[widthCategory] : 0)
+  const binderData = sirovBinder(binderVarijante[binderIndex])
   const dostupniBinderi = binderData?.profili || []
   const binderVisinaCm = paralelna ? binderData.visina : null
 
@@ -349,6 +377,11 @@ export default function Kalkulator() {
   const strehaGde = { napred: 'sa prednje strane', pozadi: 'sa zadnje strane', obe: 'sa obe duže strane' }[strehaStrane]
   const strehaM = String(strehaDuzina).replace('.', ',')
   const pojasBindera = dostupniBinderi[0]
+  const donjiPojas = getDonjiPojas(dostupniBinderi)
+  const posebanDonji = Boolean(donjiPojas) && donjiPojas !== pojasBindera
+  const profiliBindera = !pojasBindera ? '' : posebanDonji
+    ? `gornji pojas ${pojasBindera.tip} x ${pojasBindera.debljina}, donji pojas ${donjiPojas.tip} x ${donjiPojas.debljina}`
+    : `${pojasBindera.tip} x ${pojasBindera.debljina}`
   const prepustPredugacak = imaStrehu && strehaTip === 'pojas' && pojasBindera
     && !izdrziPrepust(pojasBindera.tip, pojasBindera.debljina, strehaDuzina, razmakIzmedjuStubova)
 
@@ -557,7 +590,7 @@ export default function Kalkulator() {
   const statika = useStatika(statikaUlaz, podesavanjaStatike, analiza ? 120 : 600)
 
   // Koji stub je dovoljan: svi profili za ovu visinu, i zatege koje vetar vode kroz krov do kalkana; uz svaki razlika u ceni
-  const varijanteUlaz = analiza && statikaUlaz ? (() => {
+  const varijanteUlaz = analiza && statikaKartica === 'pojacanja' && statikaUlaz ? (() => {
     const cena = calculations.ukupnaCenaPreZaokruzivanja
     const glavni = paralelna ? stuboviVisi : dostupniStubovi
     const glavniIndex = paralelna ? stubVisiIdx : dostupniStubovi.indexOf(selectedStub)
@@ -576,7 +609,7 @@ export default function Kalkulator() {
         ...(paralelna ? { stubVisi: st, stubUzResetkeNizi: getStubZaDuzinu(uzResetke, visinaNizih, katalogStubova) } : {}),
       }).ukupnaCenaPreZaokruzivanja
       return {
-        kljuc: `${st.tip}x${st.debljina}`, naziv: `Stub ${st.tip} ${st.debljina}`, sadasnji, kandidati: [{ opis: paralelna ? 'isti profil na nižoj i na višoj strani' : null, razlika: novaCena - cena,
+        kljuc: `${st.tip}x${st.debljina}`, vrsta: 'stub', naziv: profilTekst(st), sadasnji, kandidati: [{ opis: paralelna ? 'isti profil na nižoj i na višoj strani' : null, razlika: novaCena - cena,
         ulaz: { ...statikaUlaz, stub: profilStuba(nizi), stubR: profilStuba(uzResetke), ...(paralelna ? { stubV: profilStuba(st) } : {}) },
         primeni: () => {
           setSelectedStubIndex(niziIndex)
@@ -587,7 +620,7 @@ export default function Kalkulator() {
     }).filter(Boolean)
     if (!lista.some((v) => v.sadasnji)) {
       lista.unshift({
-        kljuc: 'sadasnji', naziv: `Stub ${stubOpisKratko(selectedStub)}${paralelna ? `, viši ${stubOpisKratko(stubVisi)}` : ''}`, sadasnji: true, kandidati: [{ razlika: 0, ulaz: statikaUlaz }],
+        kljuc: 'sadasnji', vrsta: 'stub', naziv: `${profilTekst(selectedStub)}${paralelna ? `, viši ${profilTekst(stubVisi)}` : ''}`, sadasnji: true, kandidati: [{ razlika: 0, ulaz: statikaUlaz }],
       })
     }
     // Zatege: ceo krov i krajnja polja oba kalkana, uz kalkanske stubove da X ne bude preširok
@@ -601,7 +634,7 @@ export default function Kalkulator() {
       const letvePune = letve ? getLetveRaspored({ ...ulazLetvi, kalkanskihPocetak: kal, kalkanskihKraj: kal }) : null
       const dodaje = 2 * kal - kalkanskihPocetak - kalkanskihKraj
       lista.push({
-        kljuc: 'zatege', zatege: true, naziv: 'Sadašnji stub + zatege svuda',
+        kljuc: 'zatege', vrsta: 'stub', zatege: true, naziv: 'Sadašnji stub + zatege svuda',
         // Uz zatege vetar nose i kalkanski stubovi, pa se uzima prvi profil koji prolazi
         kandidati: stuboviZaKalkan.map((sk, i) => ({ sk, i })).filter(({ i }) => i >= stubKalkanIdx).map(({ sk, i }) => ({
           opis: `X ${zatega.naziv} u svim poljima krova i u krajnjim poljima oba kalkana, ${dodaje > 0 ? `i kalkanski stubovi ${stubOpisKratko(sk)}, ${2 * kal} kom` : `kalkanski stubovi ${stubOpisKratko(sk)}`}`,
@@ -616,7 +649,29 @@ export default function Kalkulator() {
         })),
       })
     }
-    return lista
+    // Koji binder je dovoljan. Paralelne rešetke menjaju i visinu stubova, pa se ovde porede samo trougaoni binderi.
+    const binderi = paralelna ? [] : binderVarijante.map((v, i) => {
+      const b = sirovBinder(v)
+      const poseban = getDonjiPojas(b.profili) !== b.profili[0]
+      return {
+        kljuc: `binder${i}`, vrsta: 'binder', sadasnji: i === binderIndex,
+        naziv: poseban ? `Gornji pojas ${profilTekst(b.profili[0])}` : `${v.nosivost}, ${profilTekst(b.profili[0])}`,
+        kandidati: [{
+          opis: `${poseban ? `donji ${profilTekst(getDonjiPojas(b.profili))}, ` : ''}ispuna ${profilTekst(b.profili[1])}, ${b.masa} kg`,
+          razlika: izracunajKonstrukciju({ ...ulazCene, binder: b }).ukupnaCenaPreZaokruzivanja - cena,
+          ulaz: { ...statikaUlaz, binderProfili: b.profili, brojRoznjaca: b.roznjace[padKrova] },
+          primeni: () => setBinderNivo(i),
+        }],
+      }
+    })
+    const roznjace = Object.keys(ROZNJACE).map((tip) => ({
+      kljuc: `roznjaca${tip}`, vrsta: 'roznjaca', sadasnji: tip === tipRoznjace, naziv: profilTekst({ tip, debljina: '2.8' }),
+      kandidati: [{
+        razlika: izracunajKonstrukciju({ ...ulazCene, roznjaca: ROZNJACE[tip]['2.8'] }).ukupnaCenaPreZaokruzivanja - cena,
+        ulaz: { ...statikaUlaz, roznjacaTip: tip }, primeni: () => setTipRoznjace(tip),
+      }],
+    }))
+    return [...lista, ...binderi, ...roznjace]
   })() : null
   const rezultatiVarijanti = useVarijante(varijanteUlaz, podesavanjaStatike, statika.lib)
 
@@ -701,7 +756,7 @@ export default function Kalkulator() {
     doc.setFontSize(10)
     doc.setFont('helvetica', 'normal')
     if (binderData) {
-      doc.text(`Tip: ${binderData.nosivost} nosivost${paralelna ? `, paralelna resetka ${binderVisinaCm} cm` : ''}`, 20, yPos)
+      doc.text(`Tip: ${posebanDonji ? profiliBindera : `${binderData.nosivost} nosivost`}${paralelna ? `, paralelna resetka ${binderVisinaCm} cm` : ''}`, 20, yPos)
       yPos += 5
       doc.text(`Masa bindera: ${calculations.tezinaBindera}kg`, 20, yPos)
       doc.text(`Broj bindera: ${calculations.brojBindera}`, 20, yPos + 5)
@@ -820,7 +875,7 @@ export default function Kalkulator() {
       if (stubUzResetkeDrugaciji) ponudaText += `Stubovi uz rešetke: ${stubOpis(stubUzResetke)}\n`
     }
     if (dostupniBinderi.length > 0) {
-      ponudaText += `Binderi: ${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}${paralelna ? `, paralelna rešetka visine ${binderVisinaCm} cm` : ''}\n`
+      ponudaText += `Binderi: ${profiliBindera}${paralelna ? `, paralelna rešetka visine ${binderVisinaCm} cm` : ''}\n`
     }
     if (roznjacaData) {
       ponudaText += `Rožnjače: ${tipRoznjace} x 2.8mm\n`
@@ -925,7 +980,7 @@ export default function Kalkulator() {
       brojBindera: calculations.brojBindera,
       ukupanBrojRoznjaca: calculations.ukupanBrojRoznjaca,
       tipStubova: selectedStub ? `${selectedStub.tip} x ${selectedStub.debljina}${imaVisih ? `, viši ${stubOpis(stubVisi)}` : ''}` : null,
-      tipBindera: dostupniBinderi.length > 0 ? `${dostupniBinderi[0].tip} x ${dostupniBinderi[0].debljina}${paralelna ? `, paralelna rešetka ${binderVisinaCm} cm, ispod rešetke ${metriTekst(height)} i ${metriTekst(visaSvetla)} m` : ''}` : null,
+      tipBindera: dostupniBinderi.length > 0 ? `${profiliBindera}${paralelna ? `, paralelna rešetka ${binderVisinaCm} cm, ispod rešetke ${metriTekst(height)} i ${metriTekst(visaSvetla)} m` : ''}` : null,
       tipRoznjaca: tipRoznjace ? `${tipRoznjace} x 2.8mm` : null,
       ukupnaTezina: calculations.ukupnaTezina,
       ukupnaTezinaStubova: calculations.ukupnaTezinaStubova,
@@ -1014,7 +1069,6 @@ export default function Kalkulator() {
 
 
   const red = { otvoren, setOtvoren }
-  const profilTekst = (st) => (st ? `${st.tip.replace('x', ' × ')} × ${parseFloat(st.debljina).toFixed(1).replace('.', ',')}` : 'nema')
   const profili = (lista, predlog) => lista.map((st, i) => ({ value: i, tip: st.tip, debljina: st.debljina, predlog: i === predlog }))
   // Da li hala drži: iz istog proračuna kao analiza
   const najveca = statika.rez ? statika.rez.tabela.map((t) => ({ naziv: t.naziv.toLowerCase(), u: Math.max(...['sneg', 'vetar', 'oba'].map((k) => t[k]?.u || 0)) })).sort((x, y) => y.u - x.u) : null
@@ -1028,7 +1082,16 @@ export default function Kalkulator() {
   return (
     <div className="kalkulator min-h-screen bg-white text-black lg:pr-[460px]">
       <h1 className="sr-only">Kalkulator hale</h1>
-      <div className="scena sticky top-0 z-30">
+      {analiza && (
+        <header className="sticky top-0 z-40 flex h-[52px] items-center justify-between bg-black text-white lg:fixed lg:right-0 lg:w-[460px]">
+          <button type="button" onClick={zatvoriStatiku} className="flex h-full items-center gap-2 px-4 text-[17px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
+            <svg width="11" height="18" viewBox="0 0 11 18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 2L2 9L9 16" /></svg>
+            Kalkulator
+          </button>
+          <p className="px-4 text-[15px] tabular-nums text-gray-300">{`${length} × ${width} × ${height} m`.replace(/\./g, ',')}</p>
+        </header>
+      )}
+      <div className={analiza ? 'scena scena-statika relative z-0 lg:sticky lg:top-0' : 'scena sticky top-0 z-30'}>
         <Shed3DVisualization
           length={length}
           width={width}
@@ -1071,11 +1134,16 @@ export default function Kalkulator() {
           mestoMontaze={mestoMontaze}
           varijanteStubova={varijanteUlaz}
           rezultatiVarijanti={rezultatiVarijanti}
+          statikaKartica={statikaKartica}
+          setStatikaKartica={setStatikaKartica}
+          slikaStanje={slikaStanje}
           onCaptureReady={(fn) => { capture3DRef.current = fn }}
         />
       </div>
 
-      <div className="pb-28 lg:fixed lg:inset-y-0 lg:right-0 lg:w-[460px] lg:overflow-y-auto lg:border-l lg:border-gray-200">
+      <div ref={setMestoAnalize} className={analiza ? 'lg:fixed lg:bottom-0 lg:right-0 lg:top-[52px] lg:w-[460px] lg:overflow-y-auto lg:border-l lg:border-gray-200' : 'hidden'} />
+
+      <div ref={podesavanjaPanel} className={analiza ? 'hidden' : 'pb-28 lg:fixed lg:inset-y-0 lg:right-0 lg:w-[460px] lg:overflow-y-auto lg:border-l lg:border-gray-200'}>
         <div className="space-y-3 bg-red-700 px-4 pb-4 pt-3 text-white">
           <Mere mere={{ length, width, height }} proveri={parseDimenzije} onPromena={commitDimenzije} />
           <IzborKrova value={padKrova} onChange={setPadKrova} paralelna={Boolean(BINDERI_PARALELNI[widthCategory]) && binderTip !== 'trougao'} />
@@ -1111,7 +1179,7 @@ export default function Kalkulator() {
 
         <Red stalno id="binder" naziv="Binderi" vrednost={`${finalBrojBindera} kom, ${binderData ? binderData.nosivost.toLowerCase() : ''}`} slika={pojasBindera && <Presek tip={pojasBindera.tip} debljina={pojasBindera.debljina} />}>
           <IzborProfila
-            ariaLabel="Nosivost bindera" value={Math.min(binderNivo, binderVarijante.length - 1)} onChange={setBinderNivo}
+            ariaLabel="Nosivost bindera" value={binderIndex} onChange={setBinderNivo}
             opcije={binderVarijante.map((v, i) => ({ value: i, tip: v.profili[0].tip, debljina: v.profili[0].debljina, naziv: v.nosivost, sub: `${v.profili[0].tip.replace('x', ' × ')} × ${parseFloat(v.profili[0].debljina).toFixed(1).replace('.', ',')}` }))}
           />
           <p className="mb-2 mt-4 text-sm font-medium text-gray-600">Broj bindera</p>
@@ -1129,7 +1197,9 @@ export default function Kalkulator() {
             </>
           )}
           <Napomena>
-            {binderData && `${binderData.masa} kg po binderu: ${dostupniBinderi.map((p) => `${p.duzina} m ${profilOpis(p)}`).join(' i ')}. `}Razmak bindera {razmakIzmedjuStubova.toFixed(2).replace('.', ',')} m.
+            {binderData && `${binderData.masa} kg po binderu: ${posebanDonji
+              ? `gornji pojas ${pojasBindera.duzina} m ${profilOpis(pojasBindera)}, donji ${donjiPojas.duzina} m ${profilOpis(donjiPojas)}, ispuna ${dostupniBinderi[1].duzina} m ${profilOpis(dostupniBinderi[1])}`
+              : dostupniBinderi.map((p) => `${p.duzina} m ${profilOpis(p)}`).join(' i ')}. `}Razmak bindera {razmakIzmedjuStubova.toFixed(2).replace('.', ',')} m.
             {paralelna && ` Rešetka je visoka ${binderVisinaCm} cm, a ispod nje je ${metriTekst(height)} m na nižoj i ${metriTekst(visaSvetla)} m na višoj strani.`}
           </Napomena>
         </Red>
@@ -1512,7 +1582,7 @@ export default function Kalkulator() {
                 />
                 <CostRow
                   label="Binderi"
-                  detail={`${calculations.brojBindera} × ${calculations.tezinaBindera} kg · ${binderData?.nosivost?.toLowerCase()} nosivost${paralelna ? ` · rešetka ${binderVisinaCm} cm` : ''}${calculations.tezinaPrepusta > 0 ? ' · sa strehom' : ''}`}
+                  detail={`${calculations.brojBindera} × ${calculations.tezinaBindera} kg · ${posebanDonji ? profiliBindera : `${binderData?.nosivost?.toLowerCase()} nosivost`}${paralelna ? ` · rešetka ${binderVisinaCm} cm` : ''}${calculations.tezinaPrepusta > 0 ? ' · sa strehom' : ''}`}
                   value={calculations.ukupnaCenaBindera}
                 />
                 <CostRow
@@ -1636,9 +1706,7 @@ export default function Kalkulator() {
         </div>
         <Grupa>Provera i temelj</Grupa>
         {statikaUlaz && (
-          <Red {...red} id="drzi" naziv="Da li drži" vrednost={drzi.tekst} ton={drzi.ton}>
-            <div ref={setMestoAnalize} />
-          </Red>
+          <RedVeza naziv="Da li drži" vrednost={drzi.tekst} ton={drzi.ton} onClick={otvoriStatiku} />
         )}
         {statikaUlaz && (
           <Red {...red} id="stope" naziv="Betonske stope" vrednost={stopaTekst ? `${cm(stopaTekst.a)} × ${cm(stopaTekst.b)} × ${cm(stopaTekst.h)}` : ''}>
@@ -1654,10 +1722,10 @@ export default function Kalkulator() {
         </nav>
       </div>
 
-      <DonjaTraka
+      {!analiza && <DonjaTraka
         cena={eur(calculations.ukupnaCena)} opis={`${formatKg(calculations.ukupnaTezina).replace(',', '.')} kg`}
         slika={slikaStanje} tekst={copiedNotification} onSlika={() => akcijeRef.current?.kopirajSliku()} onTekst={copyPonudaToClipboard}
-      />
+      />}
 
       {/* Modal Kreiraj projekat */}
       {showKreirajModal && (
