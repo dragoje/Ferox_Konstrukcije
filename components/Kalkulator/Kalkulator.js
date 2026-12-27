@@ -7,6 +7,7 @@ import jsPDF from 'jspdf'
 import BetonskeStope from './BetonskeStope'
 import { preporuciTemelje } from '@/lib/statika/temelji'
 import { POCETNA_PODESAVANJA } from './StatikaPanel'
+import { dovoljno, faktorTekst, najUdeo } from './sigurnost'
 import { useStatika, useVarijante } from './useStatika'
 import Shed3DVisualization from './Shed3DVisualization'
 import StuboviPlanView from './StuboviPlanView'
@@ -1090,9 +1091,9 @@ export default function Kalkulator() {
   const red = { otvoren, setOtvoren }
   const profili = (lista, predlog) => lista.map((st, i) => ({ value: i, tip: st.tip, debljina: st.debljina, predlog: i === predlog }))
   // Da li hala drži: iz istog proračuna kao analiza
-  const najveca = statika.rez ? statika.rez.tabela.map((t) => ({ naziv: t.naziv.toLowerCase(), u: Math.max(...['sneg', 'vetar', 'oba'].map((k) => t[k]?.u || 0)) })).sort((x, y) => y.u - x.u) : null
-  const drzi = !najveca ? { tekst: statika.racuna ? 'računam...' : '' } : najveca[0].u <= 1
-    ? { tekst: 'drži', ton: 'text-green-700' }
+  const najveca = statika.rez ? statika.rez.tabela.map((t) => ({ naziv: t.naziv.toLowerCase(), udeo: najUdeo(t) })).sort((x, y) => y.udeo - x.udeo) : null
+  const drzi = !najveca ? { tekst: statika.racuna ? 'računam...' : '' } : dovoljno(najveca[0].udeo)
+    ? { tekst: `drži, faktor ${faktorTekst(najveca[0].udeo)}`, ton: 'text-green-700' }
     : { tekst: `slabo: ${najveca[0].naziv}`, ton: 'text-red-700' }
   const stopaTekst = statika.rez ? preporuciTemelje(statika.rez, { tlo: podesavanjaStatike.tlo, dubina: podesavanjaStatike.dubina }).redovi[0].stopa : null
   const cm = (v) => Math.round(v * 100)

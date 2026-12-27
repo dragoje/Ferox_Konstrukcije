@@ -11,6 +11,7 @@ import StatikaCrtez2D, { getRam, nacrtajRam } from './StatikaCrtez2D'
 import { pripremiSnimak, nacrtajKadarSnimka, vremeKadra } from './statikaVideo'
 import StatikaScena, { bojaIskoriscenosti, PUNO_OPTERECENJE } from './StatikaScena'
 import { kgNaKrovu } from './IzborTereta'
+import { dovoljno, faktorTekst, najUdeo, udeoTekst } from './sigurnost'
 import StatikaEkran from './StatikaEkran'
 import { parseProfileM, getBinderMere, getDonjiPojas, getBinderStubPositions, getIspunaBindera, getIspunaParalelne, getMestaRoznjaca, getKomadiRoznjace, opisKomadaRoznjace } from '@/lib/halaGeometrija'
 import { Deo, MontazaKontekst, MontazaSat, MontazaKomande, getPlanMontaze, getFazaIndex } from './Montaza'
@@ -1596,7 +1597,7 @@ export default function Shed3DVisualization({
       platno.width = w
       platno.height = h
       const ctx = platno.getContext('2d')
-      if (ramRef.current) nacrtajRam(ctx, w, h, ramRef.current.ram, { ...ramRef.current, font: fontFamily, t: tRef.current, gore: 90, dole: 215 })
+      if (ramRef.current) nacrtajRam(ctx, w, h, ramRef.current.ram, { ...ramRef.current, font: fontFamily, t: tRef.current, gore: 90, dole: 265 })
       else nacrtajBinder(ctx, w, h, crtez, { font: fontFamily, gore: 90, dole: 215 })
       ctx.scale(4, 4)
       if (logo) drawLogo(ctx, logo, w / 4, h / 4)
@@ -1665,9 +1666,12 @@ export default function Shed3DVisualization({
     ? Math.max(1, Math.round((0.05 * Math.min(width, 12)) / Math.max(1e-5, najveciPomeraj)))
     : 1
   const udari = rez && lib ? Math.round(lib.udarKmh(rez.model.qp)) : null
+  // Uz teret na kopiranoj slici piše i kolika je rezerva, za celu halu i sve pravce vetra
+  const udeoHale = rez ? Math.max(...rez.tabela.map(najUdeo)) : 1
   const natpisAnalize = [
     rezim !== 'vetar' && `sneg ${kgNaKrovu(podesavanja.sk)} kg/m²`,
     rezim !== 'sneg' && `udari vetra ${udari} km/h`,
+    dovoljno(udeoHale) && `rezerva ${faktorTekst(udeoHale)} puta`,
   ].filter(Boolean).join(' · ')
   const naTik = useCallback((t, kS, kW) => {
     if (klizacRef.current && document.activeElement !== klizacRef.current) klizacRef.current.value = String(t)
@@ -1685,7 +1689,7 @@ export default function Shed3DVisualization({
     const d = prikaz.delovi.filter((x) => x.e === prikaz.najgoriStap)
     const s = d[Math.floor(d.length / 2)]
     return {
-      text: `${lib.GRUPE[prikaz.grupa]} ${prikaz.maxU > 3 ? '>300' : Math.round(prikaz.maxU * 100)}%`,
+      text: prikaz.maxU > 1 ? `${lib.GRUPE[prikaz.grupa]}: preslabo` : `${lib.GRUPE[prikaz.grupa]} ${udeoTekst(prikaz.udeoPuno[prikaz.najgoriStap])}`,
       position: [0, 1, 2].map((k) => (s.a[k] + s.b[k]) / 2 + (k === 1 ? SLAB_THICKNESS : 0)),
     }
   }, [prikaz, rez, lib])
@@ -1752,7 +1756,7 @@ export default function Shed3DVisualization({
   const snimiStatiku = async ({ fontFamily, logo, signal, naNapredak }) => {
     const celo = lib.pripremiPrikaz(rez, rezim, null)
     const snimak = pripremiSnimak({
-      rez, puno: celo.uPuno, pocetno: celo.uPocetno, rezim, GRUPE: lib.GRUPE, sneg: kgNaKrovu(podesavanja.sk), vetar: udari,
+      rez, puno: celo.uPuno, udeo: celo.udeoPuno, rezim, GRUPE: lib.GRUPE, sneg: kgNaKrovu(podesavanja.sk), vetar: udari,
       naslov: `Hala ${length} × ${width} × ${height} m`.replace(/\./g, ','), mesto: podesavanja.rucno ? 'Teret' : podesavanja.mesto,
     })
     const platno = document.createElement('canvas')
@@ -1935,7 +1939,7 @@ export default function Shed3DVisualization({
                 <span key={u} className="h-2 w-6" style={{ backgroundColor: `#${bojaIskoriscenosti(u).getHexString()}` }} />
               ))}
             </div>
-            <div className="relative mt-0.5 h-4"><span>lako</span><span className="absolute left-[71.4%] -translate-x-1/2">granica</span></div>
+            <div className="relative mt-0.5 h-4"><span>dozvoljeno</span><span className="absolute left-[71.4%]">preslabo</span></div>
           </div>
         )}
         {praviVideo && <VideoNapredak napredak={video.napredak} onPrekini={() => setVideo({ stanje: 'nema' })} />}

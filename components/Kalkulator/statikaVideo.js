@@ -1,28 +1,31 @@
 import { iskoriscenostUToku, tokOpterecenja, PUNO_OPTERECENJE, TRAJANJE } from './StatikaScena'
+import { dovoljno, faktorTekst, udeoTekst } from './sigurnost'
 
 // Snimak opterećenja za kupca, uspravno 9:16: gore hala kako se savija, ispod nje teret, tabela delova i ocena.
 // Savijanje u centimetrima namerno nije ovde, ono je za vlasnika i stoji u kalkulatoru.
 const [W, H] = [1080, 1920]
 const IVICA = 56
-const [ZAGLAVLJE, TERET, NASLOV_TABELE, OCENA, PODNOZJE] = [148, 178, 60, 132, 64]
+const [ZAGLAVLJE, TERET, NASLOV_TABELE, OCENA, PODNOZJE] = [148, 178, 60, 164, 64]
 const [SLIKA_NAJVISE, RED_NAJVISE] = [860, 84]
 const ZADRZI = 3.5 // s, puno opterećenje i ocena na kraju
 
-const T = { podloga: '#ffffff', polje: '#f3f3f0', tekst: '#111110', tiho: '#6b6b66', linija: '#dfdfda', zleb: '#dcdcd7', dobro: '#1a7f45', lose: '#b91c1c' }
+const T = { podloga: '#ffffff', polje: '#f3f3f0', tekst: '#111110', tiho: '#6b6b66', linija: '#dfdfda', zleb: '#dcdcd7', dobro: '#1a7f45', rezerva: '#c4e3cf', lose: '#b91c1c' }
 
 const mala = (s) => s.charAt(0).toLowerCase() + s.slice(1)
 
 /**
- * puno: iskorišćenost po štapu za najgori pravac vetra (bez obzira na to koji se pravac vidi na slici), da ocena važi za celu halu.
+ * puno i udeo: iskorišćenost po propisu i deo snage koji troši teret, po štapu za najgori pravac vetra (bez obzira na to koji se
+ * pravac vidi na slici), da ocena važi za celu halu.
  * Vraća sve što se u kadru ne menja, i mere kadra.
  */
-export function pripremiSnimak({ rez, puno, pocetno, rezim, GRUPE, naslov, mesto, sneg, vetar }) {
+export function pripremiSnimak({ rez, puno, udeo, rezim, GRUPE, naslov, mesto, sneg, vetar }) {
   const { stapovi } = rez.model
   const redovi = rez.tabela
     .map((r) => ({ naziv: GRUPE[r.grupa], profil: r.profil.replace(/x/g, ' × ').replace(/×(?=\d+\.)/, ' × ').replace('.', ','), stapovi: stapovi.map((_, e) => e).filter((e) => stapovi[e].grupa === r.grupa) }))
-    .map((r) => ({ ...r, kraj: Math.max(...r.stapovi.map((e) => puno[e])) }))
+    .map((r) => ({ ...r, kraj: Math.max(...r.stapovi.map((e) => puno[e])), udeo: Math.max(...r.stapovi.map((e) => udeo[e])) }))
   const slabi = redovi.filter((r) => r.kraj > 1)
   const drzi = { sneg: 'Hala drži ovaj sneg', vetar: 'Hala drži ovaj vetar', oba: 'Hala drži sneg i vetar zajedno' }[rezim]
+  const faktor = faktorTekst(Math.max(...redovi.map((r) => r.udeo)))
   const tereti = [
     rezim !== 'vetar' && { naziv: 'Sneg na krovu', vrednost: sneg, jedinica: 'kg/m²', od: 'sneg' },
     rezim !== 'sneg' && { naziv: 'Udari vetra', vrednost: vetar, jedinica: 'km/h', od: 'vetar' },
@@ -31,8 +34,9 @@ export function pripremiSnimak({ rez, puno, pocetno, rezim, GRUPE, naslov, mesto
   const red = Math.min(RED_NAJVISE, (H - stalno - 600) / redovi.length)
   const slika = Math.min(SLIKA_NAJVISE, 2 * Math.floor((H - stalno - red * redovi.length) / 2))
   return {
-    rezim, redovi, tereti, naslov, uSneg: rez.uSamoSneg, puno, pocetno, podnaslov: `Provera nosivosti, ${mesto}`,
-    ocena: slabi.length ? { ok: false, tekst: `Preslabo: ${slabi.map((r) => mala(r.naziv)).join(', ')}` } : { ok: true, tekst: drzi },
+    rezim, redovi, tereti, naslov, udeoSneg: rez.udeoSamoSneg, udeo, podnaslov: `Provera nosivosti, ${mesto}`,
+    ocena: slabi.length ? { ok: false, tekst: `Preslabo: ${slabi.map((r) => mala(r.naziv)).join(', ')}`, ispod: `Sigurnosni faktor ${faktor}, a propis traži bar 1,5` }
+      : { ok: true, tekst: drzi, ispod: `Ima i rezervu: izdržala bi ${faktor} puta veći teret` },
     // Ako delova ima malo, ostatak visine ide u razmak oko tabele
     mere: { w: W, h: H, slika, yslike: ZAGLAVLJE, red, vazduh: H - stalno - slika - red * redovi.length },
     pokret: PUNO_OPTERECENJE * TRAJANJE[rezim], zadrzi: ZADRZI,
@@ -123,24 +127,29 @@ export function nacrtajKadarSnimka(ctx, snimak, { t, font, logo, uvecanje, crtaj
   })
   y += TERET + mere.vazduh * 0.5
 
-  // Tabela: puna traka je granica propisa
+  // Tabela: tamni deo trake je ono što troši propisani teret, a svetli je rezerva
   const [xProfil, xTrake, wTrake, xProcenat, xZnaka] = [410, 660, 200, 964, desno - 18]
   const glava = { velicina: 25, debljina: 500, boja: T.tiho }
   tekst('Deo konstrukcije', IVICA, y + 42, glava)
   tekst('Profil u mm', xProfil, y + 42, glava)
-  tekst('Iskorišćena snaga', xTrake, y + 42, glava)
+  tekst('Iskorišćeno', xTrake, y + 42, glava)
+  if (snimak.ocena.ok) {
+    const sir = tekst('rezerva', desno, y + 42, { ...glava, poravnanje: 'right' })
+    pravougaonik(desno - sir - 34, y + 24, 22, 22, T.rezerva)
+  }
   y += NASLOV_TABELE
   for (const r of redovi) {
-    const u = Math.max(...r.stapovi.map((e) => iskoriscenostUToku(rezim, kS, vetar, snimak.pocetno[e], snimak.uSneg[e], snimak.puno[e])))
-    const boja = u > 1 ? T.lose : T.dobro
+    const u = Math.max(...r.stapovi.map((e) => iskoriscenostUToku(rezim, kS, vetar, 0, snimak.udeoSneg[e], snimak.udeo[e])))
+    const prolazi = dovoljno(u)
+    const boja = prolazi ? T.dobro : T.lose
     pravougaonik(IVICA, y, desno - IVICA, 2, T.linija)
     const osnova = y + mere.red / 2 + 12
     tekst(r.naziv, IVICA, osnova, { velicina: 32, debljina: 600, najvise: xProfil - IVICA - 20 })
     tekst(r.profil, xProfil, osnova, { velicina: 29, debljina: 400, boja: T.tiho, najvise: xTrake - xProfil - 20 })
-    pravougaonik(xTrake, y + mere.red / 2 - 5, wTrake, 12, T.zleb)
-    pravougaonik(xTrake, y + mere.red / 2 - 5, wTrake * Math.min(1, u), 12, boja)
-    tekst(u > 3 ? '>300%' : `${Math.round(u * 100)}%`, xProcenat, osnova, { velicina: 32, debljina: 700, boja: u > 1 ? T.lose : T.tekst, poravnanje: 'right' })
-    znak(xZnaka, y + mere.red / 2 + 1, 18, u <= 1, boja, T.podloga)
+    pravougaonik(xTrake, y + mere.red / 2 - 8, wTrake, 16, r.kraj > 1 ? T.zleb : T.rezerva)
+    pravougaonik(xTrake, y + mere.red / 2 - 8, wTrake * Math.min(1, u), 16, boja)
+    tekst(udeoTekst(u, r.udeo), xProcenat, osnova, { velicina: 32, debljina: 700, boja: prolazi ? T.tekst : T.lose, poravnanje: 'right' })
+    znak(xZnaka, y + mere.red / 2 + 1, 18, prolazi, boja, T.podloga)
     y += mere.red
   }
   pravougaonik(IVICA, y, desno - IVICA, 2, T.linija)
@@ -151,10 +160,12 @@ export function nacrtajKadarSnimka(ctx, snimak, { t, font, logo, uvecanje, crtaj
   pravougaonik(0, y, mere.w, OCENA, !kraj ? T.polje : snimak.ocena.ok ? '#17693b' : '#a31515')
   if (kraj) {
     znak(IVICA + 34, sredina, 34, snimak.ocena.ok, '#ffffff', snimak.ocena.ok ? '#17693b' : '#a31515')
-    tekst(snimak.ocena.tekst, IVICA + 96, sredina + 17, { velicina: 48, debljina: 700, boja: '#ffffff', najvise: desno - IVICA - 96 })
+    const mesto = { boja: '#ffffff', najvise: desno - IVICA - 96 }
+    tekst(snimak.ocena.tekst, IVICA + 96, sredina - 8, { ...mesto, velicina: 48, debljina: 700 })
+    tekst(snimak.ocena.ispod, IVICA + 96, sredina + 42, { ...mesto, velicina: 34, debljina: 500 })
   } else {
     const uToku = rezim === 'vetar' ? 'Vetar jača' : rezim === 'sneg' || udeo.vetar < 0.02 ? 'Sneg pada na krov' : 'Uz sneg duva i vetar'
     tekst(uToku, IVICA, sredina + 15, { velicina: 42, debljina: 600, boja: T.tiho })
   }
-  tekst('Kontrolni proračun po Evrokodu. Konačnu potvrdu daje statičar.', IVICA, mere.h - 24, { velicina: 24, debljina: 400, boja: T.tiho })
+  tekst('Kontrolni proračun po Evrokodu, koji traži rezervu od bar 1,5 puta. Konačnu potvrdu daje statičar.', IVICA, mere.h - 24, { velicina: 24, debljina: 400, boja: T.tiho, najvise: desno - IVICA })
 }

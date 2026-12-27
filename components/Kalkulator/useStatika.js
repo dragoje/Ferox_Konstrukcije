@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from 'react'
 import { getLetveRaspored } from '@/lib/kalkulacija'
+import { psiSnega } from '@/lib/statika/opterecenja'
+import { najUdeo } from './sigurnost'
 
 const pokreni = (lib, ulaz, p) => lib.izracunajStatiku({
   ...ulaz,
   letve: p.zidovi === 'zatvorena' ? getLetveRaspored({ ...ulaz, brojRedova: 3, izmene: {} }) : ulaz.letve,
-  sk: p.sk, vb: p.vb, teren: p.teren, zagradjenost: p.puno ? 1 : 0, kosnici: p.kosnici,
+  sk: p.sk, vb: p.vb, psiS: psiSnega(p), teren: p.teren, zagradjenost: p.puno ? 1 : 0, kosnici: p.kosnici,
 })
-const opterecenja = ({ sk, vb, teren, zidovi, puno, kosnici }) => ({ sk, vb, teren, zidovi, puno, kosnici })
+const opterecenja = (p) => { const { sk, vb, teren, zidovi, puno, kosnici } = p; return { sk, vb, psiS: psiSnega(p), teren, zidovi, puno, kosnici } }
 
 /** Statika hale; biblioteka se učitava tek kad zatreba. odlaganje: koliko se čeka da se unos smiri (ms) */
 export function useStatika(ulaz, podesavanja, odlaganje) {
@@ -36,7 +38,7 @@ export function useStatika(ulaz, podesavanja, odlaganje) {
 
 /**
  * Isti proračun za više varijanti ({ kljuc, kandidati: [{ ulaz }] }), jedna po jedna da se ekran ne zaledi.
- * Kod više kandidata uzima se prvi koji prolazi, a ako nijedan ne prolazi, poslednji. Vraća { [kljuc]: { u, pomak, izbor } }; u obuhvata
+ * Kod više kandidata uzima se prvi koji prolazi, a ako nijedan ne prolazi, poslednji. Vraća { [kljuc]: { u, udeo, pomak, izbor } }; u obuhvata
  * glavne stubove, kod varijante sa zategama i kalkanske stubove, a kod vrsta 'binder' i 'roznjaca' samo njih.
  */
 export function useVarijante(varijante, podesavanja, lib) {
@@ -53,9 +55,10 @@ export function useVarijante(varijante, podesavanja, lib) {
       try {
         const r = pokreni(lib, kandidati[k].ulaz, podesavanja)
         const grupe = vrsta === 'binder' ? ['gornji', 'donji', 'ispuna'] : vrsta === 'roznjaca' ? ['roznjaca'] : zatege ? ['stub', 'kalkanski', 'zatega'] : ['stub']
-        const u = Math.max(0, ...r.tabela.filter((t) => grupe.includes(t.grupa)).flatMap((t) => ['sneg', 'vetar', 'oba'].map((x) => t[x]?.u || 0)))
+        const delovi = r.tabela.filter((t) => grupe.includes(t.grupa))
+        const u = Math.max(0, ...delovi.flatMap((t) => ['sneg', 'vetar', 'oba'].map((x) => t[x]?.u || 0)))
         gotovo = u <= 1 || k === kandidati.length - 1
-        if (gotovo) rez[ime] = { u, pomak: r.ugibi[vrsta].mm, izbor: k }
+        if (gotovo) rez[ime] = { u, udeo: Math.max(0, ...delovi.map(najUdeo)), pomak: r.ugibi[vrsta].mm, izbor: k }
       } catch (err) {
         console.error('Varijanta:', err)
         rez[ime] = null

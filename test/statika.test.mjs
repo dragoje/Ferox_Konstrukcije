@@ -3,8 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resiModel, kriticniMnozilac, E } from '../lib/statika/mke.js'
 import { presekKutije } from '../lib/statika/preseci.js'
-import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, cm, duzinaIzvijanja, nosivostCvora, uvecanjeMomenta, FY } from '../lib/statika/provera.js'
-import { SNEG_NIVOI, udarniPritisak, udarKmh } from '../lib/statika/opterecenja.js'
+import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, cm, duzinaIzvijanja, nosivostCvora, uvecanjeMomenta, napraviKombinacije, FY } from '../lib/statika/provera.js'
+import { SNEG_NIVOI, psiSnega, TRAZENI_FAKTOR, udarniPritisak, udarKmh } from '../lib/statika/opterecenja.js'
 import { readFileSync } from 'node:fs'
 import { MESTA, teretZaMesto, raspakujNaselja, nadjiNaselja, blizuCega, razdaljina } from '../lib/statika/mesta.js'
 import { nadjiStopu, proveriStopu, preporuciTemelje } from '../lib/statika/temelji.js'
@@ -461,4 +461,37 @@ test('pet nivoa snega: nivo po visini pokriva sva mesta iz tabele', () => {
     const i = SNEG_NIVOI.findIndex((n) => m.visina <= n.doVisine) + (istok.includes(m.naziv) ? 1 : 0)
     assert.ok(SNEG_NIVOI[i].sk >= m.sk, `${m.naziv} ${m.visina} m`)
   }
+})
+
+test('sigurnosni faktor: 1,5 je tačno granica propisa, a sneg uz vetar iznad 1000 m ide sa 0,7', () => {
+  const HALA = hala({ length: 16, width: 8, height: 4, letve: true })
+  const REZIMI = ['sneg', 'vetar', 'oba']
+  let prolazi = 0
+  let pada = 0
+  for (const sk of [1, 1.5, 2.5]) for (const vb of [19, 21, 27]) {
+    const rez = izracunajStatiku({ ...HALA, sk, vb })
+    for (const t of rez.tabela) for (const k of REZIMI) {
+      const { u, udeo } = t[k]
+      assert.ok(udeo >= 0.1 && udeo <= 10, `${t.grupa} ${udeo}`)
+      assert.equal(u <= 1, udeo <= 1 / TRAZENI_FAKTOR + 1e-4, `${t.grupa} ${k} u=${u} faktor=${1 / udeo}`)
+      if (u <= 1) prolazi++
+      else pada++
+    }
+  }
+  assert.ok(prolazi > 20 && pada > 20)
+
+  // Rožnjača pod samim snegom je prosta greda bez sile, pa popunjenost raste pravo: faktor = 1,5 · (1 − težina) / sneg
+  const rez = izracunajStatiku({ ...HALA, sk: 1, vb: 21 })
+  const { provera, tabela } = rez
+  const e = tabela.find((t) => t.grupa === 'roznjaca').sneg.e
+  const kb = provera.kombinacije.filter((k) => k.vrsta === 'S')
+  const faktor = Math.min(...kb.map((k) => { const [u0, u1] = [0, 1].map((f) => provera.proveriJedan(e, k, f, f)); return (1.5 * (1 - u0)) / (u1 - u0) }))
+  blizu(1 / rez.udeoSamoSneg[e], faktor, 0.01)
+
+  assert.equal(psiSnega({ visinaM: 1000, sk: 2.5 }), 0.5); assert.equal(psiSnega({ visinaM: 1028, sk: 2.5 }), 0.7)
+  assert.equal(psiSnega({ rucno: true, sk: 2.5, visinaM: 1500 }), 0.5); assert.equal(psiSnega({ rucno: true, sk: 4, visinaM: 100 }), 0.7)
+  const uzVetar = (psiS) => napraviKombinacije(rez.model.slucajevi, psiS).filter((k) => k.naziv.startsWith('Vetar +')).map((k) => k.sn[0][1])
+  assert.ok(uzVetar(0.7).every((f) => Math.abs(f - 1.05) < 1e-9) && uzVetar(undefined).every((f) => f === 0.75))
+  const stub = (psiS) => izracunajStatiku({ ...HALA, sk: 2.5, vb: 21, psiS }).tabela.find((t) => t.grupa === 'stub').oba.u
+  assert.ok(stub(0.7) > stub(0.5))
 })

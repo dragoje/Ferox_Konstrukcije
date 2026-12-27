@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 
-/** Boja po iskorišćenosti: zelena → žuta → narandžasta → crvena (preko 100 %) → tamnocrvena */
-const SKALA = [[0, '#2f9e62'], [0.5, '#8bbf3f'], [0.75, '#f0c419'], [0.95, '#ee8a1d'], [1.0, '#dc2626'], [1.6, '#7f1d1d']]
+/** Boja po iskorišćenosti: od zelene do žute je u granicama propisa (rezerva je već uračunata), a crveno je samo ono što ne prolazi */
+const SKALA = [[0, '#2f9e62'], [0.6, '#66ad4b'], [0.85, '#a9bd3c'], [1.0, '#e3bf1f'], [1.0001, '#dc2626'], [1.6, '#7f1d1d']]
   .map(([v, c]) => [v, new THREE.Color(c)])
 export function bojaIskoriscenosti(u, cilj = new THREE.Color()) {
   for (let i = 0; i < SKALA.length - 1; i++) {

@@ -4,13 +4,14 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { usePokretiCrteza } from './Crtez2D'
 import { bojaIskoriscenosti, iskoriscenostUToku, tokOpterecenja, TRAJANJE } from './StatikaScena'
+import { dovoljno, udeoTekst } from './sigurnost'
 
 const zarez = (v) => v.toFixed(1).replace('.', ',')
 const VRSTE = { gornji: 'Gornji pojas', donji: 'Donji pojas', ispuna: 'Ispuna', stub: 'Stubovi', kalkanski: 'Kalkanski stub', kosnik: 'Kosnici' }
 
 /**
  * Jedan ram (binder i njegovi stubovi) iz podataka za animaciju: najopterećeniji među ramovima koji imaju oba stuba.
- * delovi: [{ e, grupa, H, u: [G, S, puno], tacke: [{ z, y, d: [[z, y] za G, S, W] }] }], sve u metrima, bez uveličanja.
+ * delovi: [{ e, grupa, H, u: [G, S, puno], udeo: [0, S, puno], tacke: [{ z, y, d: [[z, y] za G, S, W] }] }], sve u metrima, bez uveličanja.
  */
 export function getRam(rez, prikaz) {
   const { model } = rez
@@ -27,7 +28,7 @@ export function getRam(rez, prikaz) {
     if (!uRamu(st, broj)) continue
     const tacka = (p, pomeraji) => ({ z: p[2], y: p[1], d: pomeraji.map(ravan) })
     if (!poStapu.has(d.e)) {
-      poStapu.set(d.e, { e: d.e, grupa: st.grupa, H: st.presek.H, u: [prikaz.uPocetno[d.e], rez.uSamoSneg[d.e], prikaz.uPuno[d.e]], tacke: [tacka(d.a, d.da)] })
+      poStapu.set(d.e, { e: d.e, grupa: st.grupa, H: st.presek.H, u: [prikaz.uPocetno[d.e], rez.uSamoSneg[d.e], prikaz.uPuno[d.e]], udeo: [0, rez.udeoSamoSneg[d.e], prikaz.udeoPuno[d.e]], tacke: [tacka(d.a, d.da)] })
     }
     poStapu.get(d.e).tacke.push(tacka(d.b, d.db))
   }
@@ -69,6 +70,7 @@ export function nacrtajRam(ctx, w, h, ram, { font, rezim, t, uvecanje, zum = { k
   const px = (q) => [X(q.z + uvecanje * pomak(q.d, 0)), Y(q.y + uvecanje * pomak(q.d, 1))]
   const put = (tacke) => { ctx.beginPath(); tacke.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))) }
   const u = (d) => iskoriscenostUToku(rezim, kS, vetar, ...d.u)
+  const udeo = (d) => iskoriscenostUToku(rezim, kS, vetar, ...d.udeo)
   const boja = new THREE.Color()
   const bojaZa = (v) => `#${bojaIskoriscenosti(v, boja).getHexString()}`
 
@@ -134,20 +136,20 @@ export function nacrtajRam(ctx, w, h, ram, { font, rezim, t, uvecanje, zum = { k
   }
 
   ctx.textBaseline = 'middle'
-  const procenat = (v) => (v > 3 ? '>300%' : `${Math.round(v * 100)}%`)
   if (zum.k >= 1.6) {
-    // Uvećano: procenat na svakoj cevi
+    // Uvećano: iskorišćena snaga na svakoj cevi
     ctx.font = `600 ${pismo}px ${font}`
     ctx.textAlign = 'center'
     for (const d of ram.delovi) {
       const [a, b] = [px(d.tacke[0]), px(d.tacke[d.tacke.length - 1])]
       if (Math.hypot(a[0] - b[0], a[1] - b[1]) < pismo * 3.6) continue
       const [x, y] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
-      const tekst = procenat(u(d))
+      const v = udeo(d)
+      const tekst = udeoTekst(v, d.udeo[2])
       const sir = ctx.measureText(tekst).width + pismo * 0.6
       ctx.fillStyle = '#ffffff'
       ctx.fillRect(x - sir / 2, y - pismo * 0.7, sir, pismo * 1.4)
-      ctx.fillStyle = '#000000'
+      ctx.fillStyle = dovoljno(v) ? '#000000' : '#b91c1c'
       ctx.fillText(tekst, x, y + pismo * 0.05)
     }
   } else if (!bezSpiska) {
@@ -159,7 +161,11 @@ export function nacrtajRam(ctx, w, h, ram, { font, rezim, t, uvecanje, zum = { k
     }))
     const uStranuCm = Math.max(0, ...ram.vrhovi.map((k) => Math.abs(pomak(k.d, 0))))
     const redovi = [
-      ...ram.grupe.map((g) => { const v = Math.max(...ram.delovi.filter((d) => d.grupa === g).map(u)); return { boja: bojaZa(v), tekst: VRSTE[g], broj: procenat(v), jako: v > 1 } }),
+      ...ram.grupe.map((g) => {
+        const cevi = ram.delovi.filter((d) => d.grupa === g)
+        const v = Math.max(...cevi.map(udeo))
+        return { boja: bojaZa(Math.max(...cevi.map(u))), tekst: VRSTE[g], broj: udeoTekst(v, Math.max(...cevi.map((d) => d.udeo[2]))), jako: !dovoljno(v) }
+      }),
       { tekst: 'Sredina se spušta', broj: `${zarez(spust * 100)} cm` },
       { tekst: 'Vrh stuba u stranu', broj: `${zarez(uStranuCm * 100)} cm` },
     ]

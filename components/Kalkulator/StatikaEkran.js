@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { StatikaOpterecenja } from './StatikaPanel'
 import { kgNaKrovu, cmSnega, gdeJe } from './IzborTereta'
+import { GRANICA_UDELA, dovoljno, faktorTekst, najUdeo, udeoTekst } from './sigurnost'
 
 // Statika preko celog ekrana: izbor tereta, ocena, i četiri kartice ispod slike. Slika i njene komande su u Shed3DVisualization.
 
@@ -32,11 +33,11 @@ const POMOC = {
   kosnik: 'Pomaže jači kosnik.',
 }
 
+const BLIZU = 0.6 // deo snage preko kog se nude pojačanja (faktor ispod 1,67)
 const zarez = (v, d = 1) => v.toFixed(d).replace('.', ',')
 const procenat = (u) => (u > 3 ? '>300%' : `${Math.round(u * 100)}%`)
 const profilTekst = (s) => s.replace(/x/g, ' × ').replace(/×(?=\d+\.)/, ' × ').replace('.', ',')
-const najU = (r) => Math.max(...['sneg', 'vetar', 'oba'].map((k) => r[k]?.u || 0))
-const najRezim = (r) => ['oba', 'sneg', 'vetar'].reduce((b, k) => ((r[k]?.u || 0) > (r[b]?.u || 0) + 0.005 ? k : b))
+const najRezim = (r) => ['oba', 'sneg', 'vetar'].reduce((b, k) => ((r[k]?.udeo || 0) > (r[b]?.udeo || 0) + 0.003 ? k : b))
 
 function Znak({ ok, velicina = 22, className = '' }) {
   return (
@@ -47,9 +48,18 @@ function Znak({ ok, velicina = 22, className = '' }) {
   )
 }
 
-/** Puna traka je granica propisa */
-const Traka = ({ u, className = '' }) => (
-  <span className={`block h-2 bg-gray-200 ${className}`}><span className={`block h-2 ${u > 1 ? 'bg-red-700' : 'bg-green-700'}`} style={{ width: `${Math.min(100, u * 100)}%` }} /></span>
+/** Tamno je ono što troše propisani sneg i vetar, svetlo je rezerva, a crta je dokle propis dozvoljava */
+const Traka = ({ udeo, className = '' }) => {
+  const ok = dovoljno(udeo)
+  return (
+    <span className={`relative block h-2.5 ${ok ? 'bg-green-200' : 'bg-red-100'} ${className}`}>
+      <span className={`block h-2.5 ${ok ? 'bg-green-700' : 'bg-red-700'}`} style={{ width: `${Math.min(100, udeo * 100)}%` }} />
+      <span className="absolute -inset-y-1 w-0.5 bg-black" style={{ left: `${GRANICA_UDELA * 100}%` }} />
+    </span>
+  )
+}
+const Faktor = ({ udeo, className = '' }) => (
+  <span className={`shrink-0 text-right font-bold tabular-nums ${dovoljno(udeo) ? '' : 'text-red-700'} ${className}`}>{faktorTekst(udeo)}×</span>
 )
 
 function Polje({ naziv, broj, jedinica, ispod, ton = 'text-black' }) {
@@ -73,17 +83,19 @@ function Rezultat({ rez, kmh, onPojacanja }) {
   const { tabela, granicni, granicniVetar, ugibi, stopa, model, prevrtanje } = rez
   const slobodni = !prevrtanje.krovneZatege // bindere ne drže zatege u krovu
   const pomoc = (g) => (slobodni && prevrtanje.alfa < 3 && ['gornji', 'donji', 'ispuna'].includes(g) ? 'Prvo probaj zatege (X) u jednom polju krova, pa tek onda jači binder.' : POMOC[g])
-  const delovi = [...tabela].sort((a, b) => najU(b) - najU(a))
+  const delovi = [...tabela].sort((a, b) => najUdeo(b) - najUdeo(a))
+  const najslabiji = najUdeo(delovi[0])
   const trazi = { sneg: kgNaKrovu(model.sk), vetar: Math.round(kmh(model.qp)) }
   const drzi = { sneg: granicni == null ? 0 : kgNaKrovu(granicni), vetar: granicniVetar == null ? 0 : Math.round(kmh(model.qp * granicniVetar)) }
   const savijanje = [['Binder', 'se spušta', ugibi.binder], ['Rožnjača', 'se spušta', ugibi.roznjaca], ['Vrh stuba', 'ide u stranu', ugibi.stub]]
   return (
     <>
       <section>
-        <div className="flex justify-between text-sm text-gray-600"><span>Od najslabijeg dela</span><span>Iskorišćena snaga</span></div>
+        <div className="flex justify-between text-sm text-gray-600"><span>Od najslabijeg dela</span><span>Sigurnosni faktor</span></div>
         <ul className="mt-1.5 border-b border-gray-200">
           {delovi.map((r) => {
-            const u = najU(r)
+            const u = najUdeo(r)
+            const ok = dovoljno(u)
             const jeste = otvoren === r.grupa
             return (
               <li key={r.grupa} className="border-t border-gray-200">
@@ -92,21 +104,24 @@ function Rezultat({ rez, kmh, onPojacanja }) {
                     <span className="block text-base font-semibold leading-tight">{r.naziv}</span>
                     <span className="block text-sm leading-tight text-gray-600">{profilTekst(r.profil)}</span>
                   </span>
-                  <Traka u={u} className="w-[84px] shrink-0" />
-                  <span className={`w-12 shrink-0 text-right text-[17px] font-bold tabular-nums ${u > 1 ? 'text-red-700' : ''}`}>{procenat(u)}</span>
-                  <Znak ok={u <= 1} className={u > 1 ? 'text-red-700' : 'text-green-700'} />
+                  <Traka udeo={u} className="w-[78px] shrink-0" />
+                  <Faktor udeo={u} className="w-12 text-[17px]" />
+                  <Znak ok={ok} className={ok ? 'text-green-700' : 'text-red-700'} />
                 </button>
                 {jeste && (
                   <div className="otvori pb-4">
                     <div className="space-y-1.5 bg-gray-50 px-3 py-3">
                       {[['sneg', 'Samo sneg'], ['vetar', 'Samo vetar'], ['oba', 'Sneg i vetar']].map(([k, ime]) => r[k] && (
                         <div key={k} className="flex items-center gap-3 text-[15px]">
-                          <span className="w-24 shrink-0">{ime}</span><Traka u={r[k].u} className="flex-1" /><span className={`w-12 text-right font-semibold tabular-nums ${r[k].u > 1 ? 'text-red-700' : ''}`}>{procenat(r[k].u)}</span>
+                          <span className="w-24 shrink-0">{ime}</span><Traka udeo={r[k].udeo} className="flex-1" /><Faktor udeo={r[k].udeo} className="w-12" />
                         </div>
                       ))}
                     </div>
-                    <p className="mt-2 text-[15px] leading-snug text-gray-700">{OPIS[r.grupa]}{u > 0.9 && ` ${u > 1 ? '' : 'Drži, ali je blizu granice. '}${pomoc(r.grupa)}`}</p>
-                    {u > 0.9 && ['stub', 'gornji', 'donji', 'ispuna', 'roznjaca'].includes(r.grupa) && (
+                    <p className="mt-2 text-[15px] leading-snug text-gray-700">
+                      {u <= 1 && `Propisani teret troši ${udeoTekst(u)} snage${ok ? ', ostalo je rezerva' : ', a sme najviše 67%'}. `}
+                      {OPIS[r.grupa]}{u > BLIZU && ` ${ok ? 'Prolazi, ali bez viška preko propisane rezerve. ' : ''}${pomoc(r.grupa)}`}
+                    </p>
+                    {u > BLIZU && ['stub', 'gornji', 'donji', 'ispuna', 'roznjaca'].includes(r.grupa) && (
                       <button type="button" onClick={onPojacanja} className="mt-1 min-h-[44px] text-[15px] font-semibold text-red-700 underline underline-offset-4">Šta bi pomoglo i koliko košta</button>
                     )}
                   </div>
@@ -115,8 +130,20 @@ function Rezultat({ rez, kmh, onPojacanja }) {
             )
           })}
         </ul>
+        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-gray-600">
+          <span className="flex items-center gap-1.5"><span className={`h-2.5 w-4 ${dovoljno(najslabiji) ? 'bg-green-700' : 'bg-red-700'}`} />propisani teret</span>
+          <span className="flex items-center gap-1.5"><span className={`h-2.5 w-4 ${dovoljno(najslabiji) ? 'bg-green-200' : 'bg-red-100'}`} />rezerva</span>
+          <span className="flex items-center gap-1.5"><span className="h-4 w-0.5 bg-black" />dokle propis dozvoljava</span>
+        </div>
+        <div className="mt-5 border-l-4 border-green-700 pl-3 text-[15px] leading-relaxed" style={dovoljno(najslabiji) ? undefined : { borderColor: '#a31515' }}>
+          <h3 className="text-[17px] font-bold">Šta je sigurnosni faktor</h3>
+          <p className="mt-1">
+            Propisani sneg i vetar su već najjači koji se na tom mestu očekuju, u proseku jednom u 50 godina. Propis traži da hala izdrži bar 1,5 puta veći teret od toga.{' '}
+            <b>{najslabiji > 1 ? 'Ova hala ne drži ni propisani teret.' : dovoljno(najslabiji) ? `Ova hala drži ${faktorTekst(najslabiji)} puta veći.` : `Ova hala drži samo ${faktorTekst(najslabiji)} puta veći.`}</b>
+          </p>
+        </div>
         {slobodni && (
-          <div className={`mt-3 p-3 text-[15px] leading-snug ${prevrtanje.alfa > 1.8 ? 'bg-gray-100' : 'bg-amber-50 text-amber-950'}`}>
+          <div className={`mt-5 p-3 text-[15px] leading-snug ${prevrtanje.alfa > 1.8 ? 'bg-gray-100' : 'bg-amber-50 text-amber-950'}`}>
             <p>
               Krov nema zatege. Da se binderi ne prevrnu, drže ih samo rožnjače, i to ako su dobro zavarene za svaki binder.{prevrtanje.alfa > 1.8 ? '' : ' Za ovu halu je to malo, treba X u krovu.'}
             </p>
@@ -127,12 +154,12 @@ function Rezultat({ rez, kmh, onPojacanja }) {
       </section>
 
       <section>
-        <Naslov>Koliko hala drži</Naslov>
+        <Naslov>Koliki teret sme na halu</Naslov>
         <div className="grid grid-cols-2 divide-x divide-gray-200">
           <Polje naziv="Samo sneg" broj={drzi.sneg} jedinica="kg/m²" ispod={`propis traži ${trazi.sneg}`} ton={drzi.sneg < trazi.sneg ? 'text-red-700' : 'text-black'} />
           <Polje naziv="Samo vetar" broj={drzi.vetar} jedinica="km/h" ispod={`propis traži ${trazi.vetar}`} ton={drzi.vetar < trazi.vetar ? 'text-red-700' : 'text-black'} />
         </div>
-        <p className="mt-3 text-sm leading-snug text-gray-600">{drzi.sneg} kg/m² je oko {cmSnega(granicni || 0)} cm slegnutog snega. Kad dođu zajedno, hala drži manje od svakog posebno, i to je već u tabeli gore.</p>
+        <p className="mt-3 text-sm leading-snug text-gray-600">{drzi.sneg} kg/m² je oko {cmSnega(granicni || 0)} cm slegnutog snega. Rezerva je povrh ovih brojeva. Kad sneg i vetar dođu zajedno, sme manje od svakog posebno, i to je već u tabeli gore.</p>
       </section>
 
       <section>
@@ -149,9 +176,9 @@ function Rezultat({ rez, kmh, onPojacanja }) {
 }
 
 const GRUPE_POJACANJA = [
-  { vrsta: 'stub', naslov: 'Stubovi', opis: 'Procenat je iskorišćena snaga, a desno je koliko vrh ide u stranu.' },
-  { vrsta: 'binder', naslov: 'Binderi', opis: 'Procenat je najopterećenija cev, a desno je koliko se sredina spušta.', sve: true },
-  { vrsta: 'roznjaca', naslov: 'Rožnjače', opis: 'Procenat je iskorišćena snaga, a desno je koliko se spuštaju.', sve: true },
+  { vrsta: 'stub', naslov: 'Stubovi', opis: 'Prvi broj je sigurnosni faktor, propis traži 1,5. Desno je koliko vrh ide u stranu.' },
+  { vrsta: 'binder', naslov: 'Binderi', opis: 'Prvi broj je sigurnosni faktor najslabije cevi, a desno je koliko se sredina spušta.', sve: true },
+  { vrsta: 'roznjaca', naslov: 'Rožnjače', opis: 'Prvi broj je sigurnosni faktor, a desno je koliko se spuštaju.', sve: true },
 ]
 
 function Pojacanja({ varijante, rezultati }) {
@@ -187,8 +214,8 @@ function Pojacanja({ varijante, rezultati }) {
               </div>
               {r ? (
                 <div className="mt-2 flex items-center gap-3">
-                  <Traka u={r.u} className="flex-1" />
-                  <span className={`w-11 shrink-0 text-right text-[15px] font-bold tabular-nums ${r.u > 1 ? 'text-red-700' : ''}`}>{procenat(r.u)}</span>
+                  <Traka udeo={r.udeo} className="flex-1" />
+                  <Faktor udeo={r.udeo} className="w-11 text-[15px]" />
                   <span className="w-14 shrink-0 text-right text-[15px] tabular-nums text-gray-600">{zarez(r.pomak / 10)} cm</span>
                 </div>
               ) : <p className="mt-2 text-sm text-gray-600">{r === null ? 'Nije moglo da se izračuna.' : 'Računam...'}</p>}
@@ -205,14 +232,14 @@ function Detalji({ rez }) {
   const { tabela, temelj, stopa, kontrole, model } = rez
   const celija = (x) => <td className={`py-2 pl-2 text-right tabular-nums ${x && x.u > 1 ? 'font-semibold text-red-700' : ''}`}>{x ? procenat(x.u) : '–'}</td>
   const sile = [
-    ['Sneg na tlu, sk', `${zarez(model.sk)} kN/m²`], ['Osnovna brzina vetra', `${model.cfg.vb} m/s`], ['Teren', model.cfg.teren === 'naselje' ? 'III' : 'II'], ['Pritisak vetra, qp', `${zarez(model.qp, 2)} kN/m²`],
+    ['Sneg na tlu, sk', `${zarez(model.sk)} kN/m²`], ['Osnovna brzina vetra', `${model.cfg.vb} m/s`], ['Teren', model.cfg.teren === 'naselje' ? 'III' : 'II'], ['Sneg uz najjači vetar, ψ0', zarez(model.cfg.psiS ?? 0.5)], ['Pritisak vetra, qp', `${zarez(model.qp, 2)} kN/m²`],
     ['Pritisak na stopu', `do ${Math.round(temelj.pritisak)} kN`], ['Odizanje stope', `do ${Math.round(temelj.odizanje)} kN`], ['Vodoravna sila', `do ${Math.round(temelj.horizontalna)} kN`], ['Moment u stopi', `do ${Math.round(temelj.moment)} kNm`],
     ['Donja ploča 10 mm, približno', procenat(stopa.u)],
   ]
   return (
     <>
       <section>
-        <Naslov opis="Iskorišćenost po Evrokodu 3, 100% je granica.">Za statičara</Naslov>
+        <Naslov opis="Iskorišćenost po Evrokodu 3 sa već uračunatim koeficijentima (težina 1,35, sneg i vetar 1,5). 100% je granica propisa, a ne lom.">Za statičara</Naslov>
         <table className="w-full text-[15px]">
           <thead><tr className="text-sm text-gray-600"><th className="py-1.5 text-left font-medium">Deo</th><th className="pl-2 text-right font-medium">Sneg</th><th className="pl-2 text-right font-medium">Vetar</th><th className="pl-2 text-right font-medium">Oba</th></tr></thead>
           <tbody>{tabela.map((r) => <tr key={r.grupa} className="border-t border-gray-200"><td className="py-2">{r.naziv}<span className="block text-sm text-gray-600">{profilTekst(r.profil)}</span></td>{celija(r.sneg)}{celija(r.vetar)}{celija(r.oba)}</tr>)}</tbody>
@@ -234,7 +261,7 @@ function Detalji({ rez }) {
       </section>
       <section className="space-y-3 text-[15px] leading-relaxed text-gray-700">
         <Naslov>Kako je računato</Naslov>
-        <p>U broju „hala drži“ je već ostavljena rezerva koju propis traži, oko 1,5 puta. Hala ne pada čim se on pređe, ali tada više nema propisanu sigurnost. Centimetri su za slegnut sneg; svež je upola lakši, a mokar duplo teži.</p>
+        <p>Sigurnosni faktor je broj kojim bi težina snega i pritisak vetra mogli da se pomnože dok najslabiji deo ne dođe do svoje računske snage, uz težinu konstrukcije uvećanu za 35%. Faktor 1,5 je isto što i 100% u tabeli za statičara. Kod vetra je 1,5 puta veći pritisak isto što i oko 1,2 puta veća brzina. Rezerva ne pokriva loš var, tanju cev ni nanos snega. Centimetri su za slegnut sneg; svež je upola lakši, a mokar duplo teži.</p>
         <p>Prostorni model svih štapova, čelik S235, Evrokod 1 i 3, sneg i vetar po mestima iz srpskih priloga. Stubovi su uklješteni u temelj preko ankera zalivenih u beton, binder je zglobno oslonjen na stub, a rožnjače su proste grede između bindera. Ako su neprekidne preko bindera, ugib im je znatno manji. Uračunato je i naginjanje bindera duž hale pod snegom.</p>
         <p>Ako je rožnjača nastavljena između dva bindera, var mora da bude oko cele cevi, jer je baš tu najviše opterećena.</p>
         <p>Letve, panel i lim u stvarnosti ukrućuju halu, ali se ovde ne računa na njih. Zato je vetar na strožoj strani.</p>
@@ -250,8 +277,8 @@ export default function StatikaEkran({
   rez, lib, greska, p, setP, imaLetve, visina, rezim, onRezim, smerVetra, onSmer, smerovi, napomenaSlike, kartica, setKartica, varijante, rezultati,
   onSlika, slikaStanje, onSnimak, pravimSnimak, snimak,
 }) {
-  const delovi = rez ? [...rez.tabela].sort((a, b) => najU(b) - najU(a)) : []
-  const slabi = delovi.filter((r) => najU(r) > 1)
+  const delovi = rez ? [...rez.tabela].sort((a, b) => najUdeo(b) - najUdeo(a)) : []
+  const slabi = delovi.filter((r) => !dovoljno(najUdeo(r)))
   const prvi = delovi[0]
   const ok = rez && !slabi.length
   // Bez zatega u krovu široka hala popušta tako što se binderi prevrnu
@@ -269,12 +296,12 @@ export default function StatikaEkran({
       <div className={`flex min-h-[84px] items-center gap-3.5 px-4 py-3 text-white ${!rez ? 'bg-gray-600' : ok ? 'bg-green-800' : 'bg-red-800'}`} role="status">
         {rez && <span style={{ '--znak': ok ? '#17693b' : '#a31515' }}><Znak ok={ok} velicina={40} className="text-white" /></span>}
         <div className="min-w-0">
-          <p className="text-[22px] font-bold leading-tight">{greska ? 'Proračun nije uspeo' : !rez ? 'Računam...' : ok ? 'Hala drži' : `Preslabo: ${slabi.map((r) => r.naziv.toLowerCase()).join(', ')}`}</p>
+          <p className="text-[22px] font-bold leading-tight">{greska ? 'Proračun nije uspeo' : !rez ? 'Računam...' : ok ? 'Hala drži, i to sa rezervom' : `Preslabo: ${slabi.map((r) => r.naziv.toLowerCase()).join(', ')}`}</p>
           <p className="mt-0.5 text-[15px] leading-snug text-white/90">
             {greska || (rez && (ok
-              ? `Sneg i vetar za ${gdeJe(p)}. Najviše je popunjeno: ${prvi.naziv.toLowerCase()}, ${procenat(najU(prvi))}.`
+              ? `Izdržala bi ${faktorTekst(najUdeo(prvi))} puta veći teret od snega i vetra nego što je ${p.rucno ? 'izabrano' : `propisano za ${gdeJe(p)}`}.`
               : prevrceSe ? 'Pod snegom bi se binderi prevrnuli duž hale. Treba X bar u jednom polju krova.'
-                : `${procenat(najU(prvi))} snage ${UZROK[najRezim(prvi)]}, za ${gdeJe(p)}.`))}
+                : `${najUdeo(prvi) > 1 ? 'Ne drži ni propisani teret' : `Sigurnosni faktor je ${faktorTekst(najUdeo(prvi))}, a propis traži bar 1,5`}. Najgore je ${UZROK[najRezim(prvi)]}, za ${gdeJe(p)}.`))}
           </p>
         </div>
       </div>
