@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 import { resiModel, kriticniMnozilac, E } from '../lib/statika/mke.js'
 import { presekKutije } from '../lib/statika/preseci.js'
 import { bocnoIzvijanje, redukcijaIzvijanja, iskoriscenost, cm, duzinaIzvijanja, nosivostCvora, uvecanjeMomenta, FY } from '../lib/statika/provera.js'
-import { udarniPritisak, udarKmh } from '../lib/statika/opterecenja.js'
-import { MESTA } from '../lib/statika/mesta.js'
+import { SNEG_NIVOI, udarniPritisak, udarKmh } from '../lib/statika/opterecenja.js'
+import { readFileSync } from 'node:fs'
+import { MESTA, teretZaMesto, raspakujNaselja, nadjiNaselja, blizuCega, razdaljina } from '../lib/statika/mesta.js'
 import { nadjiStopu, proveriStopu, preporuciTemelje } from '../lib/statika/temelji.js'
 import { izracunajStatiku } from '../lib/statika/index.js'
 import { getKomadiRoznjace, opisKomadaRoznjace } from '../lib/halaGeometrija.js'
@@ -416,4 +417,48 @@ test('zavaren čvor ispune i moment nagnutog stuba', () => {
   const Ncr = (Math.PI ** 2 * E * st.presek.I2) / model.stapovi[st.elementi[0]].L2 ** 2
   blizu(uvecanjeMomenta(model, st, Ncr / 2)[1], 2, 1e-9)
   assert.deepEqual(uvecanjeMomenta(model, st, -5), [1, 1])
+})
+
+const NASELJA = raspakujNaselja(JSON.parse(readFileSync(new URL('../lib/statika/naselja.json', import.meta.url), 'utf8')))
+const nadji = (upit) => nadjiNaselja(NASELJA, upit)
+
+test('teret po mestu: tabela je tačna, procena je na strani sigurnosti', () => {
+  for (const m of MESTA) assert.deepEqual(teretZaMesto(m), { sk: m.sk, vb: m.vb, zvanicno: true }, m.naziv)
+  // Svako mesto iz tabele procenjeno kao da ga u njoj nema
+  const bez = MESTA.map((m) => ({ m, t: teretZaMesto(m, MESTA.filter((x) => x !== m)) }))
+  assert.deepEqual(bez.filter(({ m, t }) => t.sk < m.sk).map(({ m }) => m.naziv).sort(), ['Ćuprija', 'Veliko Gradište'].sort())
+  assert.ok(bez.filter(({ m, t }) => t.sk === m.sk).length >= 40)
+  // Više gradilište nikad nema manji sneg
+  for (const n of NASELJA.filter((_, i) => i % 40 === 0)) {
+    let pre = 0
+    for (let h = 50; h <= 2000; h += 50) { const { sk } = teretZaMesto({ ...n, visina: h }); assert.ok(sk >= pre, `${n.naziv} ${h}`); pre = sk }
+  }
+})
+
+test('spisak naselja i pretraga', () => {
+  assert.ok(NASELJA.length > 4800)
+  for (const n of NASELJA) {
+    assert.ok(n.naziv && n.okrug && n.visina >= 30 && n.visina < 1800 && n.lat > 41.8 && n.lat < 46.3 && n.lon > 18.8 && n.lon < 23.1, JSON.stringify(n))
+    const { sk, vb } = teretZaMesto(n)
+    assert.ok([1, 1.5, 2, 2.5, 3, 4, 6, 8].includes(sk) && vb >= 19 && vb <= 29, n.naziv)
+  }
+  // Mesta iz tabele su prva i vode na zvaničan broj
+  for (const m of MESTA) {
+    const n = NASELJA.find((x) => x.naziv === m.naziv && x.vece)
+    assert.ok(n && razdaljina(n, m) < 3 && n.visina <= m.visina + 50, m.naziv)
+    assert.equal(nadji(m.naziv)[0], n, m.naziv)
+  }
+  for (const [upit, naziv] of [['sabac', 'Šabac'], ['ĆUPRIJA', 'Ćuprija'], ['Ивањица', 'Ivanjica'], ['indjija', 'Inđija'], ['indija', 'Inđija'], ['uzic', 'Užice'], ['gornji mil', 'Gornji Milanovac'], ['nova var', 'Nova Varoš']]) assert.equal(nadji(upit)[0].naziv, naziv, upit)
+  assert.equal(nadji('x').length, 0); assert.equal(nadji('qqqq').length, 0)
+  assert.equal(blizuCega(NASELJA, NASELJA.find((n) => n.naziv === 'Guča')), 'Arilje')
+})
+
+test('pet nivoa snega: nivo po visini pokriva sva mesta iz tabele', () => {
+  assert.deepEqual(SNEG_NIVOI.map((n) => n.sk), [1, 1.5, 2.5, 4, 8])
+  assert.equal(SNEG_NIVOI[0].sk, Math.min(...MESTA.map((m) => m.sk))); assert.equal(SNEG_NIVOI[4].sk, Math.max(...MESTA.map((m) => m.sk)))
+  const istok = ['Bor', 'Zaječar', 'Negotin', 'Kladovo', 'Veliko Gradište', 'Ćuprija', 'Sokobanja']
+  for (const m of MESTA) {
+    const i = SNEG_NIVOI.findIndex((n) => m.visina <= n.doVisine) + (istok.includes(m.naziv) ? 1 : 0)
+    assert.ok(SNEG_NIVOI[i].sk >= m.sk, `${m.naziv} ${m.visina} m`)
+  }
 })

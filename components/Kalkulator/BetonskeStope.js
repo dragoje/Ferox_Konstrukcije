@@ -3,7 +3,8 @@
 import { useMemo } from 'react'
 import { OptionButtons } from './ui'
 import { TLO, DUBINE_STOPE, preporuciTemelje } from '@/lib/statika/temelji'
-import { IzborMesta, IzborZidova, IzborOkoline, udarVetra, gdeJe } from './StatikaPanel'
+import { IzborZidova, IzborOkoline } from './StatikaPanel'
+import { knm2, udarVetra } from './IzborTereta'
 
 const cm = (v) => Math.round(v * 100)
 const Naslov = ({ children }) => <p className="mb-1.5 text-xs font-medium text-gray-600">{children}</p>
@@ -28,7 +29,7 @@ function Skica({ stopa }) {
 }
 
 /** Preporučena veličina betonskih stopa ispod stubova */
-export default function BetonskeStope({ rez, racuna, greska, p, setP, imaLetve, visina }) {
+export default function BetonskeStope({ rez, racuna, greska, p, setP, imaLetve, visina, promeniTeret }) {
   const set = (x) => setP((prev) => ({ ...prev, ...x }))
   const { tlo, dubina } = p
   const preporuka = useMemo(() => (rez ? preporuciTemelje(rez, { tlo, dubina }) : null), [rez, tlo, dubina])
@@ -56,12 +57,21 @@ export default function BetonskeStope({ rez, racuna, greska, p, setP, imaLetve, 
       )}
       {rez && (
         <p>
-          Računato za {zatvorena ? <b>zatvorenu</b> : <b>otvorenu</b>} halu, {gdeJe(p)}, udari vetra do {udarVetra(p.vb, visina, p.teren)} km/h.
+          Računato za {zatvorena ? <b>zatvorenu</b> : <b>otvorenu</b>} halu i udare vetra do {udarVetra(p.vb, visina, p.teren)} km/h.
           {!zatvorena && ' Ako će se hala kasnije zatvoriti, izaberi „Sve zatvoreno“, jer stope tada moraju biti veće.'}
         </p>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <IzborMesta p={p} set={set} id="stope-mesto" />
+        <div>
+          <Naslov>Sneg i vetar</Naslov>
+          <div className="flex items-center justify-between gap-3">
+            <p className="tabular-nums text-gray-900">
+              <b className="font-semibold">{p.rucno ? 'Izabrana jačina' : p.mesto}</b>
+              <span className="block text-xs text-gray-600">Sneg {knm2(p.sk)} kN/m², vetar {p.vb} m/s</span>
+            </p>
+            <button type="button" onClick={promeniTeret} className="min-h-[46px] shrink-0 rounded-md border border-gray-300 bg-white px-4 text-[15px] font-medium text-gray-900 hover:border-gray-500">Promeni</button>
+          </div>
+        </div>
         <div><Naslov>Zidovi</Naslov><IzborZidova p={p} set={set} imaLetve={imaLetve} /></div>
         <div><Naslov>Dubina stope (cm)</Naslov><OptionButtons ariaLabel="Dubina stope" value={dubina} onChange={(v) => set({ dubina: v })} options={DUBINE_STOPE.map((v) => ({ value: v, label: String(v), suggested: v === 80 }))} /></div>
         <div>

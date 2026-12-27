@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { StatikaOpterecenja, kgNaKrovu, cmSnega, gdeJe } from './StatikaPanel'
+import { StatikaOpterecenja } from './StatikaPanel'
+import { kgNaKrovu, cmSnega, gdeJe } from './IzborTereta'
 
 // Statika preko celog ekrana: izbor tereta, ocena, i četiri kartice ispod slike. Slika i njene komande su u Shed3DVisualization.
 

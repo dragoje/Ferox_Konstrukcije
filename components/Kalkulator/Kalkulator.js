@@ -259,10 +259,10 @@ export default function Kalkulator() {
   const [statikaKartica, setStatikaKartica] = useState('rezultat')
   const podesavanjaPanel = useRef(null)
   const skrol = useRef([0, 0])
-  const otvoriStatiku = () => {
+  const otvoriStatiku = (kartica = 'rezultat') => {
     skrol.current = [window.scrollY, podesavanjaPanel.current?.scrollTop || 0]
     try { window.history.pushState({ ...window.history.state, statika: true }, '') } catch { /* bez istorije radi samo dugme na ekranu */ }
-    setStatikaKartica('rezultat')
+    setStatikaKartica(kartica)
     setAnaliza(true)
   }
   const zatvoriStatiku = () => { if (window.history.state?.statika) window.history.back(); else setAnaliza(false) }
@@ -275,13 +275,16 @@ export default function Kalkulator() {
   }, [])
   const bilaAnaliza = useRef(false)
   useLayoutEffect(() => {
-    if (analiza) window.scrollTo(0, 0)
-    else if (bilaAnaliza.current) {
+    if (analiza) {
+      window.scrollTo(0, 0)
+      // Iz betonskih stopa se dolazi pravo na izbor mesta
+      if (statikaKartica === 'teret') requestAnimationFrame(() => document.getElementById('statika-teret')?.scrollIntoView({ block: 'start' }))
+    } else if (bilaAnaliza.current) {
       window.scrollTo(0, skrol.current[0])
       if (podesavanjaPanel.current) podesavanjaPanel.current.scrollTop = skrol.current[1]
     }
     bilaAnaliza.current = analiza
-  }, [analiza])
+  }, [analiza]) // eslint-disable-line react-hooks/exhaustive-deps -- samo pri otvaranju i zatvaranju
   const [montaza, setMontaza] = useState(false)
   const setMontazaIOtvori = (v) => { setMontaza(v); if (v) setOtvoren('montaza') }
   const [mestoAnalize, setMestoAnalize] = useState(null)
@@ -1722,11 +1725,11 @@ export default function Kalkulator() {
         </div>
         <Grupa>Provera i temelj</Grupa>
         {statikaUlaz && (
-          <RedVeza naziv="Da li drži" vrednost={drzi.tekst} ton={drzi.ton} onClick={otvoriStatiku} />
+          <RedVeza naziv="Da li drži" vrednost={drzi.tekst} ton={drzi.ton} onClick={() => otvoriStatiku()} />
         )}
         {statikaUlaz && (
           <Red {...red} id="stope" naziv="Betonske stope" vrednost={stopaTekst ? `${cm(stopaTekst.a)} × ${cm(stopaTekst.b)} × ${cm(stopaTekst.h)}` : ''}>
-            <BetonskeStope {...statika} p={podesavanjaStatike} setP={setPodesavanjaStatike} imaLetve={Boolean(letve)} visina={height + (statika.rez ? statika.rez.model.mere.vrh + statika.rez.model.purlinH : 0)} />
+            <BetonskeStope {...statika} promeniTeret={() => otvoriStatiku('teret')} p={podesavanjaStatike} setP={setPodesavanjaStatike} imaLetve={Boolean(letve)} visina={height + (statika.rez ? statika.rez.model.mere.vrh + statika.rez.model.purlinH : 0)} />
           </Red>
         )}
 

@@ -10,7 +10,7 @@ import Crtez2D, { nacrtajBinder } from './Crtez2D'
 import StatikaCrtez2D, { getRam, nacrtajRam } from './StatikaCrtez2D'
 import { pripremiSnimak, nacrtajKadarSnimka, vremeKadra } from './statikaVideo'
 import StatikaScena, { bojaIskoriscenosti, PUNO_OPTERECENJE } from './StatikaScena'
-import { kgNaKrovu } from './StatikaPanel'
+import { kgNaKrovu } from './IzborTereta'
 import StatikaEkran from './StatikaEkran'
 import { parseProfileM, getBinderMere, getDonjiPojas, getBinderStubPositions, getIspunaBindera, getIspunaParalelne, getMestaRoznjaca, getKomadiRoznjace, opisKomadaRoznjace } from '@/lib/halaGeometrija'
 import { Deo, MontazaKontekst, MontazaSat, MontazaKomande, getPlanMontaze, getFazaIndex } from './Montaza'
@@ -1753,7 +1753,7 @@ export default function Shed3DVisualization({
     const celo = lib.pripremiPrikaz(rez, rezim, null)
     const snimak = pripremiSnimak({
       rez, puno: celo.uPuno, pocetno: celo.uPocetno, rezim, GRUPE: lib.GRUPE, sneg: kgNaKrovu(podesavanja.sk), vetar: udari,
-      naslov: `Hala ${length} × ${width} × ${height} m`.replace(/\./g, ','), mesto: podesavanja.mesto || 'Teret',
+      naslov: `Hala ${length} × ${width} × ${height} m`.replace(/\./g, ','), mesto: podesavanja.rucno ? 'Teret' : podesavanja.mesto,
     })
     const platno = document.createElement('canvas')
     platno.width = snimak.mere.w
