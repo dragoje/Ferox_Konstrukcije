@@ -11,7 +11,7 @@ const UZROK = { sneg: 'pod samim snegom', vetar: 'pod samim vetrom', oba: 'kad s
 const OPIS = {
   gornji: 'Kosa greda na koju leži krov. Sneg je pritiska i savija.',
   donji: 'Donja greda bindera. Sneg je zateže, a jak vetar ispod krova je pritiska.',
-  ispuna: 'Kratke cevi između gornje i donje grede.',
+  ispuna: 'Kratke cevi između gornje i donje grede, i mesta gde su zavarene za njih.',
   stub: 'Drže krov i primaju vetar. Stub je dole učvršćen, a gore ga vetar gura kao štap poboden u zemlju.',
   kalkanski: 'Stubovi na čelu hale. Primaju vetar koji udara u kalkan.',
   resetka: 'Nosač iznad otvora bez stuba.',
@@ -32,7 +32,7 @@ const POMOC = {
 }
 
 const zarez = (v, d = 1) => v.toFixed(d).replace('.', ',')
-const procenat = (u) => `${Math.round(u * 100)}%`
+const procenat = (u) => (u > 3 ? '>300%' : `${Math.round(u * 100)}%`)
 const profilTekst = (s) => s.replace(/x/g, ' × ').replace(/×(?=\d+\.)/, ' × ').replace('.', ',')
 const najU = (r) => Math.max(...['sneg', 'vetar', 'oba'].map((k) => r[k]?.u || 0))
 const najRezim = (r) => ['oba', 'sneg', 'vetar'].reduce((b, k) => ((r[k]?.u || 0) > (r[b]?.u || 0) + 0.005 ? k : b))
@@ -69,7 +69,9 @@ const Naslov = ({ children, opis }) => (
 
 function Rezultat({ rez, kmh, onPojacanja }) {
   const [otvoren, setOtvoren] = useState(null)
-  const { tabela, granicni, granicniVetar, ugibi, stopa, model } = rez
+  const { tabela, granicni, granicniVetar, ugibi, stopa, model, prevrtanje } = rez
+  const slobodni = !prevrtanje.krovneZatege // bindere ne drže zatege u krovu
+  const pomoc = (g) => (slobodni && prevrtanje.alfa < 3 && ['gornji', 'donji', 'ispuna'].includes(g) ? 'Prvo probaj zatege (X) u jednom polju krova, pa tek onda jači binder.' : POMOC[g])
   const delovi = [...tabela].sort((a, b) => najU(b) - najU(a))
   const trazi = { sneg: kgNaKrovu(model.sk), vetar: Math.round(kmh(model.qp)) }
   const drzi = { sneg: granicni == null ? 0 : kgNaKrovu(granicni), vetar: granicniVetar == null ? 0 : Math.round(kmh(model.qp * granicniVetar)) }
@@ -102,7 +104,7 @@ function Rezultat({ rez, kmh, onPojacanja }) {
                         </div>
                       ))}
                     </div>
-                    <p className="mt-2 text-[15px] leading-snug text-gray-700">{OPIS[r.grupa]}{u > 0.9 && ` ${u > 1 ? '' : 'Drži, ali je blizu granice. '}${POMOC[r.grupa]}`}</p>
+                    <p className="mt-2 text-[15px] leading-snug text-gray-700">{OPIS[r.grupa]}{u > 0.9 && ` ${u > 1 ? '' : 'Drži, ali je blizu granice. '}${pomoc(r.grupa)}`}</p>
                     {u > 0.9 && ['stub', 'gornji', 'donji', 'ispuna', 'roznjaca'].includes(r.grupa) && (
                       <button type="button" onClick={onPojacanja} className="mt-1 min-h-[44px] text-[15px] font-semibold text-red-700 underline underline-offset-4">Šta bi pomoglo i koliko košta</button>
                     )}
@@ -112,6 +114,14 @@ function Rezultat({ rez, kmh, onPojacanja }) {
             )
           })}
         </ul>
+        {slobodni && (
+          <div className={`mt-3 p-3 text-[15px] leading-snug ${prevrtanje.alfa > 1.8 ? 'bg-gray-100' : 'bg-amber-50 text-amber-950'}`}>
+            <p>
+              Krov nema zatege. Da se binderi ne prevrnu, drže ih samo rožnjače, i to ako su dobro zavarene za svaki binder.{prevrtanje.alfa > 1.8 ? '' : ' Za ovu halu je to malo, treba X u krovu.'}
+            </p>
+            <button type="button" onClick={onPojacanja} className="mt-1 min-h-[40px] font-semibold underline underline-offset-4">Koliko koštaju zatege u krovu</button>
+          </div>
+        )}
         {stopa.u > 1 && <p className="mt-3 bg-amber-50 p-3 text-[15px] leading-snug text-amber-950">Donja ploča stuba od 10 mm je pretanka ({procenat(stopa.u)}). Pomažu rebra uz stub, deblja ploča ili širi razmak ankera.</p>}
       </section>
 
@@ -224,9 +234,11 @@ function Detalji({ rez }) {
       <section className="space-y-3 text-[15px] leading-relaxed text-gray-700">
         <Naslov>Kako je računato</Naslov>
         <p>U broju „hala drži“ je već ostavljena rezerva koju propis traži, oko 1,5 puta. Hala ne pada čim se on pređe, ali tada više nema propisanu sigurnost. Centimetri su za slegnut sneg; svež je upola lakši, a mokar duplo teži.</p>
-        <p>Prostorni model svih štapova, čelik S235, Evrokod 1 i 3, sneg i vetar po mestima iz srpskih priloga. Stubovi su uklješteni u temelj preko ankera zalivenih u beton, binder je zglobno oslonjen na stub, a rožnjače su proste grede između bindera. Ako su neprekidne preko bindera, ugib im je znatno manji.</p>
+        <p>Prostorni model svih štapova, čelik S235, Evrokod 1 i 3, sneg i vetar po mestima iz srpskih priloga. Stubovi su uklješteni u temelj preko ankera zalivenih u beton, binder je zglobno oslonjen na stub, a rožnjače su proste grede između bindera. Ako su neprekidne preko bindera, ugib im je znatno manji. Uračunato je i naginjanje bindera duž hale pod snegom.</p>
+        <p>Ako je rožnjača nastavljena između dva bindera, var mora da bude oko cele cevi, jer je baš tu najviše opterećena.</p>
         <p>Letve, panel i lim u stvarnosti ukrućuju halu, ali se ovde ne računa na njih. Zato je vetar na strožoj strani.</p>
-        <p><b className="text-black">Nije provereno:</b> varovi i čvorovi ispune, šrafovi, čupanje ankera, armatura stope, zemljotres, nanosi snega uz viši objekat.</p>
+        <p><b className="text-black">Upoređeno sa:</b> programom PyNite (sile i savijanje), primerima iz priručnika SCI P374 i Ferpinta i kalkulatorom EurocodeApplied (nosivost cevi), i objavljenom tabelom snega za Srbiju. Brojevi se slažu.</p>
+        <p><b className="text-black">Nije provereno:</b> kvalitet varova, šrafovi, čupanje ankera, armatura stope, zemljotres, nanosi snega uz viši objekat, jači udari vetra na samim ivicama krova.</p>
         <p>Ovo je kontrolni proračun. Konačnu proveru i odobrenje daje statičar.</p>
       </section>
     </>
@@ -241,6 +253,8 @@ export default function StatikaEkran({
   const slabi = delovi.filter((r) => najU(r) > 1)
   const prvi = delovi[0]
   const ok = rez && !slabi.length
+  // Bez zatega u krovu široka hala popušta tako što se binderi prevrnu
+  const prevrceSe = rez && !rez.prevrtanje.krovneZatege && rez.prevrtanje.alfa < 1.3 && slabi.some((r) => r.grupa === 'gornji')
   const dugme = 'flex h-12 flex-1 items-center justify-center rounded-md text-base font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60'
   return (
     <div className="pb-24">
@@ -258,7 +272,8 @@ export default function StatikaEkran({
           <p className="mt-0.5 text-[15px] leading-snug text-white/90">
             {greska || (rez && (ok
               ? `Sneg i vetar za ${gdeJe(p)}. Najviše je popunjeno: ${prvi.naziv.toLowerCase()}, ${procenat(najU(prvi))}.`
-              : `${procenat(najU(prvi))} snage ${UZROK[najRezim(prvi)]}, za ${gdeJe(p)}.`))}
+              : prevrceSe ? 'Pod snegom bi se binderi prevrnuli duž hale. Treba X bar u jednom polju krova.'
+                : `${procenat(najU(prvi))} snage ${UZROK[najRezim(prvi)]}, za ${gdeJe(p)}.`))}
           </p>
         </div>
       </div>

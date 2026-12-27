@@ -664,6 +664,22 @@ export default function Kalkulator() {
         }],
       }
     })
+    // X u jednom polju krova: drži bindere da se ne prevrnu
+    const praznoZatege = getZategeRaspored(ulazZatega)
+    const izmeneKrov = zatege ? { ...izmeneZatega } : Object.fromEntries([...praznoZatege.zidovi.flatMap((z) => z.polja), ...praznoZatege.krov.polja].map((p) => [p.kljuc, false]))
+    izmeneKrov[praznoZatege.krov.polja[0].kljuc] = true
+    if (!zatege?.krov.brojIzabranih) {
+      const uKrovu = getZategeRaspored({ ...ulazZatega, izmene: izmeneKrov })
+      binderi.push({
+        kljuc: 'krovneZatege', vrsta: 'binder', zatege: true, naziv: 'Sadašnji binder + X u krovu',
+        kandidati: [{
+          opis: `${zatega.naziv}, samo prvo polje krova, ${uKrovu.ukupnoMetara - (zatege?.ukupnoMetara || 0)} m`,
+          razlika: izracunajKonstrukciju({ ...ulazCene, zategeMetara: uKrovu.ukupnoMetara }).ukupnaCenaPreZaokruzivanja - cena,
+          ulaz: { ...statikaUlaz, zatege: uKrovu }, primeni: () => { setIzmeneZatega(izmeneKrov); setImaZatege(true) },
+        }],
+      })
+      if (binderi.length === 1) binderi.unshift({ kljuc: 'sadasnjiBinder', vrsta: 'binder', sadasnji: true, naziv: `${binderData?.nosivost || 'Sadašnji binder'}`, kandidati: [{ razlika: 0, ulaz: statikaUlaz }] })
+    }
     const roznjace = Object.keys(ROZNJACE).map((tip) => ({
       kljuc: `roznjaca${tip}`, vrsta: 'roznjaca', sadasnji: tip === tipRoznjace, naziv: profilTekst({ tip, debljina: '2.8' }),
       kandidati: [{

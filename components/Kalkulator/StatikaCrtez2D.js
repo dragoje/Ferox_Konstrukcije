@@ -134,7 +134,7 @@ export function nacrtajRam(ctx, w, h, ram, { font, rezim, t, uvecanje, zum = { k
   }
 
   ctx.textBaseline = 'middle'
-  const procenat = (v) => `${Math.round(v * 100)}%`
+  const procenat = (v) => (v > 3 ? '>300%' : `${Math.round(v * 100)}%`)
   if (zum.k >= 1.6) {
     // Uvećano: procenat na svakoj cevi
     ctx.font = `600 ${pismo}px ${font}`

@@ -139,7 +139,7 @@ export function nacrtajKadarSnimka(ctx, snimak, { t, font, logo, uvecanje, crtaj
     tekst(r.profil, xProfil, osnova, { velicina: 29, debljina: 400, boja: T.tiho, najvise: xTrake - xProfil - 20 })
     pravougaonik(xTrake, y + mere.red / 2 - 5, wTrake, 12, T.zleb)
     pravougaonik(xTrake, y + mere.red / 2 - 5, wTrake * Math.min(1, u), 12, boja)
-    tekst(`${Math.round(u * 100)}%`, xProcenat, osnova, { velicina: 32, debljina: 700, boja: u > 1 ? T.lose : T.tekst, poravnanje: 'right' })
+    tekst(u > 3 ? '>300%' : `${Math.round(u * 100)}%`, xProcenat, osnova, { velicina: 32, debljina: 700, boja: u > 1 ? T.lose : T.tekst, poravnanje: 'right' })
     znak(xZnaka, y + mere.red / 2 + 1, 18, u <= 1, boja, T.podloga)
     y += mere.red
   }

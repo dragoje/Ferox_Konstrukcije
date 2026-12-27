@@ -1685,7 +1685,7 @@ export default function Shed3DVisualization({
     const d = prikaz.delovi.filter((x) => x.e === prikaz.najgoriStap)
     const s = d[Math.floor(d.length / 2)]
     return {
-      text: `${lib.GRUPE[prikaz.grupa]} ${Math.round(prikaz.maxU * 100)}%`,
+      text: `${lib.GRUPE[prikaz.grupa]} ${prikaz.maxU > 3 ? '>300' : Math.round(prikaz.maxU * 100)}%`,
       position: [0, 1, 2].map((k) => (s.a[k] + s.b[k]) / 2 + (k === 1 ? SLAB_THICKNESS : 0)),
     }
   }, [prikaz, rez, lib])
