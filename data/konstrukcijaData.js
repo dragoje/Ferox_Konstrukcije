@@ -91,6 +91,7 @@ export const STUBOVI_PO_DUZINI = {
     { tip: '150x150', debljina: '5.8mm', tezina: 134, dodatnaTezina: 27, ploca: 24 }, // novo
   ],
   '6': [
+    { tip: '120x120', debljina: '4.8mm', tezina: 105, ploca: 15 }, // novo
     { tip: '120x120', debljina: '5.6mm', tezina: 120, ploca: 15 },
     { tip: '150x150', debljina: '4.8mm', tezina: 135, ploca: 24, predlozeno: true },
     { tip: '150x150', debljina: '5.8mm', tezina: 160, ploca: 24 },
