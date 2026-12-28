@@ -92,6 +92,18 @@ export function nacrtajBinder(ctx, w, h, crtez, { font, prikaz = { k: 1, x: 0, y
     for (const y of [y1, y2]) linija(xb - c, y + c, xb + c, y - c)
   }
   ctx.fillText(tekst, xb, y2 - pismo * 1.15)
+  if (kote.kraj) {
+    // Leva ivica krova: natpis iznad, a crta sa merom tek kad se uveća
+    const [xk, k1, k2] = [Math.min(X(kote.kraj.z), X(-kote.kraj.z)), Y(height + kote.kraj.od), Y(height + kote.kraj.do)]
+    if (prikaz.k > 1.6) {
+      const xm = xk - pismo * 0.8
+      linija(xm, k1, xm, k2)
+      for (const y of [k1, k2]) linija(xm - c, y + c, xm + c, y - c)
+    }
+    ctx.textAlign = 'left'
+    ctx.fillText(kote.kraj.tekst, xk - pismo * 0.4, k2 - pismo * 1.7 * Math.min(prikaz.k, 1.4))
+    ctx.textAlign = 'center'
+  }
 
   // Spisak profila u praznom prostoru ispod bindera
   const red = pismo * 1.5

@@ -35,7 +35,7 @@ export function pripremiSnimak({ rez, puno, udeo, rezim, GRUPE, naslov, mesto, s
   const slika = Math.min(SLIKA_NAJVISE, 2 * Math.floor((H - stalno - red * redovi.length) / 2))
   return {
     rezim, redovi, tereti, naslov, udeoSneg: rez.udeoSamoSneg, udeo, podnaslov: `Provera nosivosti, ${mesto}`,
-    ocena: slabi.length ? { ok: false, tekst: `Preslabo: ${slabi.map((r) => mala(r.naziv)).join(', ')}`, ispod: `Sigurnosni faktor ${faktor}, a propis traži bar 1,5` }
+    ocena: slabi.length ? { ok: false, tekst: `Ispod propisa: ${slabi.map((r) => mala(r.naziv)).join(', ')}`, ispod: `Sigurnosni faktor ${faktor}, a propis traži bar 1,5` }
       : { ok: true, tekst: drzi, ispod: `Ima i rezervu: izdržala bi ${faktor} puta veći teret` },
     // Ako delova ima malo, ostatak visine ide u razmak oko tabele
     mere: { w: W, h: H, slika, yslike: ZAGLAVLJE, red, vazduh: H - stalno - slika - red * redovi.length },

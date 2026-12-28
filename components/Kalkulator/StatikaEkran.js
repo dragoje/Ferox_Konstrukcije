@@ -2,7 +2,9 @@
 
 import { useState } from 'react'
 import { StatikaOpterecenja } from './StatikaPanel'
-import { kgNaKrovu, cmSnega, gdeJe } from './IzborTereta'
+import { kgNaKrovu, cmSnega } from '@/lib/statika/opterecenja'
+import { kolikoDrzi } from '@/lib/nosivostTekst'
+import { gdeJe } from './IzborTereta'
 import { GRANICA_UDELA, dovoljno, faktorTekst, najUdeo, udeoTekst } from './sigurnost'
 
 // Statika preko celog ekrana: izbor tereta, ocena, i četiri kartice ispod slike. Slika i njene komande su u Shed3DVisualization.
@@ -20,6 +22,7 @@ const OPIS = {
   roznjaca: 'Cevi na krovu na koje ide panel ili lim. Sneg ih savija između dva bindera.',
   zatega: 'Šipke u krst. Ne daju hali da se nakrivi.',
   kosnik: 'Kosa cev između stuba i bindera.',
+  spoj: 'Ploča na stubu i ploča na binderu, sa 4 šrafa M16. Drži ugao između stuba i bindera, pa binder pomaže stubu.',
 }
 const POMOC = {
   gornji: 'Pomaže jači binder ili gušći binderi.',
@@ -31,6 +34,20 @@ const POMOC = {
   roznjaca: 'Pomaže jača rožnjača ili gušći binderi.',
   zatega: 'Pomaže X u još nekom polju, ili cev 40x40 umesto šipke.',
   kosnik: 'Pomaže jači kosnik.',
+  spoj: 'Pomažu deblje ploče na vrhu stuba.',
+}
+
+// Klase posledica iz EN 1990, prilog B: opterećenje puta 0,9 / 1,0 / 1,1, zaokruženo naviše
+const NAMENE = [
+  ['Gde se ljudi ne zadržavaju', 'šupa za traktor, seno, ostava', '1,4'],
+  ['Gde se radi ili boravi', 'radionica, magacin, prodavnica, kancelarija', '1,5'],
+  ['Gde se skuplja mnogo ljudi', 'sala za proslave, sportska hala', '1,7'],
+]
+
+// Šta znači faktor ispod 1,5: koliko drži od 50-godišnjeg tereta, i koliki sneg i vetar drži sa celom rezervom
+const opisIspod = (rez, udeo, gde) => {
+  const d = kolikoDrzi(rez, udeo)
+  return `${udeo > 1 ? `Bez rezerve drži ${Math.floor(100 / udeo)}% od 50-godišnjeg snega i vetra` : `Drži 50-godišnji sneg i vetar, ali sa rezervom ${faktorTekst(udeo)} umesto 1,5`}. Sa celom rezervom drži sneg do ${d.sneg} kg/m² (jači dolazi ${d.cestoSneg}) i vetar do ${d.vetar} km/h (jači dolazi ${d.cestoVetar}). Najgore je ${gde}.`
 }
 
 const BLIZU = 0.6 // deo snage preko kog se nude pojačanja (faktor ispod 1,67)
@@ -139,8 +156,23 @@ function Rezultat({ rez, kmh, onPojacanja }) {
           <h3 className="text-[17px] font-bold">Šta je sigurnosni faktor</h3>
           <p className="mt-1">
             Propisani sneg i vetar su već najjači koji se na tom mestu očekuju, u proseku jednom u 50 godina. Propis traži da hala izdrži bar 1,5 puta veći teret od toga.{' '}
-            <b>{najslabiji > 1 ? 'Ova hala ne drži ni propisani teret.' : dovoljno(najslabiji) ? `Ova hala drži ${faktorTekst(najslabiji)} puta veći.` : `Ova hala drži samo ${faktorTekst(najslabiji)} puta veći.`}</b>
+            <b>{najslabiji > 1 ? `Ova hala drži ${Math.floor(100 / najslabiji)}% propisanog tereta.` : dovoljno(najslabiji) ? `Ova hala drži ${faktorTekst(najslabiji)} puta veći.` : `Ova hala drži samo ${faktorTekst(najslabiji)} puta veći.`}</b>
           </p>
+        </div>
+        <div className="mt-6">
+          <Naslov opis="Zavisi od toga koliko bi štete bilo da hala popusti.">Koliki faktor za koju namenu</Naslov>
+          <dl className="border-b border-gray-200">
+            {NAMENE.map(([namena, primeri, f]) => (
+              <div key={namena} className="flex items-center justify-between gap-4 border-t border-gray-200 py-2.5">
+                <dt className="min-w-0">
+                  <span className="block text-base font-semibold leading-tight">{namena}</span>
+                  <span className="mt-0.5 block text-sm leading-snug text-gray-600">{primeri}</span>
+                </dt>
+                <dd className="shrink-0 text-right text-[17px] font-bold tabular-nums">bar {f}×</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-sm leading-snug text-gray-600">Kalkulator svuda traži 1,5. To je najbolje i za šupu, jer se namena često promeni. Manje od 1,5 samo ako to potvrdi statičar.</p>
         </div>
         {slobodni && (
           <div className={`mt-5 p-3 text-[15px] leading-snug ${prevrtanje.alfa > 1.8 ? 'bg-gray-100' : 'bg-amber-50 text-amber-950'}`}>
@@ -262,9 +294,11 @@ function Detalji({ rez }) {
       <section className="space-y-3 text-[15px] leading-relaxed text-gray-700">
         <Naslov>Kako je računato</Naslov>
         <p>Sigurnosni faktor je broj kojim bi težina snega i pritisak vetra mogli da se pomnože dok najslabiji deo ne dođe do svoje računske snage, uz težinu konstrukcije uvećanu za 35%. Faktor 1,5 je isto što i 100% u tabeli za statičara. Kod vetra je 1,5 puta veći pritisak isto što i oko 1,2 puta veća brzina. Rezerva ne pokriva loš var, tanju cev ni nanos snega. Centimetri su za slegnut sneg; svež je upola lakši, a mokar duplo teži.</p>
-        <p>Prostorni model svih štapova, čelik S235, Evrokod 1 i 3, sneg i vetar po mestima iz srpskih priloga. Stubovi su uklješteni u temelj preko ankera zalivenih u beton, binder je zglobno oslonjen na stub, a rožnjače su proste grede između bindera. Ako su neprekidne preko bindera, ugib im je znatno manji. Uračunato je i naginjanje bindera duž hale pod snegom.</p>
+        <p>Prostorni model svih štapova, čelik S235, Evrokod 1 i 3, sneg i vetar po mestima iz srpskih priloga. Stubovi su uklješteni u temelj preko ankera zalivenih u beton, {model.cfg.plocaSpojaMm ? 'binder je vezan za stub pločama sa 4 šrafa M16 8.8, koje popuštaju malo (na prvom i poslednjem binderu su samo 2 šrafa, pa je tu zglob)' : 'binder je zglobno oslonjen na stub'}, a rožnjače su proste grede između bindera. Ako su neprekidne preko bindera, ugib im je znatno manji. Uračunato je i naginjanje bindera duž hale pod snegom.</p>
         <p>Ako je rožnjača nastavljena između dva bindera, var mora da bude oko cele cevi, jer je baš tu najviše opterećena.</p>
         <p>Letve, panel i lim u stvarnosti ukrućuju halu, ali se ovde ne računa na njih. Zato je vetar na strožoj strani.</p>
+        <p>Krov je računat kao {model.cfg.krov === 'lim' ? 'lim, 7 kg/m² sa šrafovima' : 'sendvič panel, 12 kg/m² sa šrafovima'}. Lim je lakši od panela, pa uz njega hala drži oko 3 do 5% više. Čvrstina panela ili lima se ne dodaje rožnjačama.</p>
+        {model.mere.visinaKraja > 0 && !model.zatvorena && <p>Hala je otvorena, pa vetar prolazi i kroz razmak na kraju bindera. Ako se taj razmak zatvori limom, stubovi primaju više vetra nego što je ovde računato.</p>}
         <p><b className="text-black">Upoređeno sa:</b> programom PyNite (sile i savijanje), primerima iz priručnika SCI P374 i Ferpinta i kalkulatorom EurocodeApplied (nosivost cevi), i objavljenom tabelom snega za Srbiju. Brojevi se slažu.</p>
         <p><b className="text-black">Nije provereno:</b> kvalitet varova, šrafovi, čupanje ankera, armatura stope, zemljotres, nanosi snega uz viši objekat, jači udari vetra na samim ivicama krova.</p>
         <p>Ovo je kontrolni proračun. Konačnu proveru i odobrenje daje statičar.</p>
@@ -274,7 +308,7 @@ function Detalji({ rez }) {
 }
 
 export default function StatikaEkran({
-  rez, lib, greska, p, setP, imaLetve, visina, rezim, onRezim, smerVetra, onSmer, smerovi, napomenaSlike, kartica, setKartica, varijante, rezultati,
+  rez, lib, greska, p, setP, zategeInfo, imaLetve, visina, rezim, onRezim, smerVetra, onSmer, smerovi, napomenaSlike, kartica, setKartica, varijante, rezultati,
   onSlika, slikaStanje, onSnimak, pravimSnimak, snimak,
 }) {
   const delovi = rez ? [...rez.tabela].sort((a, b) => najUdeo(b) - najUdeo(a)) : []
@@ -296,15 +330,21 @@ export default function StatikaEkran({
       <div className={`flex min-h-[84px] items-center gap-3.5 px-4 py-3 text-white ${!rez ? 'bg-gray-600' : ok ? 'bg-green-800' : 'bg-red-800'}`} role="status">
         {rez && <span style={{ '--znak': ok ? '#17693b' : '#a31515' }}><Znak ok={ok} velicina={40} className="text-white" /></span>}
         <div className="min-w-0">
-          <p className="text-[22px] font-bold leading-tight">{greska ? 'Proračun nije uspeo' : !rez ? 'Računam...' : ok ? 'Hala drži, i to sa rezervom' : `Preslabo: ${slabi.map((r) => r.naziv.toLowerCase()).join(', ')}`}</p>
+          <p className="text-[22px] font-bold leading-tight">{greska ? 'Proračun nije uspeo' : !rez ? 'Računam...' : ok ? 'Hala drži, i to sa rezervom' : `Ispod propisa: ${slabi.map((r) => r.naziv.toLowerCase()).join(', ')}`}</p>
           <p className="mt-0.5 text-[15px] leading-snug text-white/90">
             {greska || (rez && (ok
               ? `Izdržala bi ${faktorTekst(najUdeo(prvi))} puta veći teret od snega i vetra nego što je ${p.rucno ? 'izabrano' : `propisano za ${gdeJe(p)}`}.`
               : prevrceSe ? 'Pod snegom bi se binderi prevrnuli duž hale. Treba X bar u jednom polju krova.'
-                : `${najUdeo(prvi) > 1 ? 'Ne drži ni propisani teret' : `Sigurnosni faktor je ${faktorTekst(najUdeo(prvi))}, a propis traži bar 1,5`}. Najgore je ${UZROK[najRezim(prvi)]}, za ${gdeJe(p)}.`))}
+                : opisIspod(rez, najUdeo(prvi), `${UZROK[najRezim(prvi)]}, za ${gdeJe(p)}`)))}
           </p>
         </div>
       </div>
+
+      {rez && !zategeInfo.izabrane && (
+        <p className="border-b border-gray-200 bg-gray-50 px-4 py-2.5 text-sm leading-snug text-gray-700">
+          Računato sa zategama (X) u jednom polju po dužini. Nisu u ceni, a koštaju {zategeInfo.cena}.
+        </p>
+      )}
 
       <div role="tablist" aria-label="Statika" className="sticky top-[52px] z-10 flex border-b border-gray-300 bg-white lg:top-0">
         {KARTICE.map(([kljuc, ime]) => (
@@ -315,7 +355,7 @@ export default function StatikaEkran({
       <div role="tabpanel" className="space-y-8 px-4 py-4">
         {kartica === 'teret' ? (
           <>
-            <StatikaOpterecenja p={p} setP={setP} otvorena={rez ? !rez.model.zatvorena : true} imaLetve={imaLetve} visina={visina} />
+            <StatikaOpterecenja p={p} setP={setP} otvorena={rez ? !rez.model.zatvorena : true} imaLetve={imaLetve} visina={visina} zategeInfo={zategeInfo} />
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium text-gray-600">Vetar na slici duva</span>
               <select value={smerVetra} onChange={(e) => onSmer(e.target.value)} className="min-h-[46px] w-full rounded-md border border-gray-300 bg-white px-3 text-base">
@@ -343,7 +383,7 @@ export default function StatikaEkran({
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" role="dialog" aria-label="Snimak za kupca">
           <div className="max-h-[94svh] w-full max-w-[520px] overflow-y-auto bg-white px-4 pb-6 pt-2">
             {snimak}
-            {rez && rez.najgori[rezim].u > 1 && <p className="mt-2 text-[15px] font-medium leading-snug text-red-700">Na snimku piše da je nešto preslabo. Pre slanja kupcu izaberi jači profil.</p>}
+            {rez && rez.najgori[rezim].u > 1 && <p className="mt-2 text-[15px] font-medium leading-snug text-red-700">Na snimku piše da je hala ispod propisa. Pre slanja kupcu izaberi jači profil.</p>}
           </div>
         </div>
       )}

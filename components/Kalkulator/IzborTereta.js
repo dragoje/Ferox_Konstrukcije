@@ -2,11 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { OptionButtons } from './ui'
-import { SNEG_NIVOI, VETAR_NIVOI, KG_PO_KN, udarniPritisak, udarKmh } from '@/lib/statika/opterecenja'
+import { SNEG_NIVOI, VETAR_NIVOI, kgNaKrovu, udarniPritisak, udarKmh } from '@/lib/statika/opterecenja'
 import { MESTA, KARTA_SNEGA, KARTA_VETRA, kartaKod, teretZaMesto, raspakujNaselja, nadjiNaselja, blizuCega } from '@/lib/statika/mesta'
 
-export const kgNaKrovu = (sk) => Math.round(0.8 * sk * KG_PO_KN)
-export const cmSnega = (sk) => Math.round(kgNaKrovu(sk) / 2 / 5) * 5 // slegnut sneg oko 200 kg/m³
 export const udarVetra = (vb, visina, teren) => Math.round(udarKmh(udarniPritisak(vb, visina, teren)))
 export const gdeJe = (p) => (p.rucno ? 'izabrano opterećenje' : `mesto ${p.mesto}`)
 

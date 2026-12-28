@@ -32,12 +32,28 @@ export function IzborOkoline({ p, set }) {
   )
 }
 
+/** Zatege po dužini hale u proračunu. zategeInfo: { izabrane, cena (šta bi koštale), dodaj() } */
+export function ZategePoDuzini({ zategeInfo }) {
+  if (zategeInfo.izabrane) return <p className="text-sm text-gray-700">Računa se sa zategama koje su izabrane u kalkulatoru, i one su u ceni.</p>
+  return (
+    <p className="text-sm leading-snug text-gray-700">
+      Uvek se računa X u jednom polju po dužini, na obe strane. Nije u ceni, a košta {zategeInfo.cena}.{' '}
+      <button type="button" onClick={zategeInfo.dodaj} className="min-h-[36px] font-semibold text-red-700 underline underline-offset-4">Dodaj u cenu</button>
+    </p>
+  )
+}
+
 /** Podešavanje opterećenja */
-export function StatikaOpterecenja({ p, setP, otvorena, imaLetve, visina }) {
+export function StatikaOpterecenja({ p, setP, otvorena, imaLetve, visina, zategeInfo }) {
   const set = (x) => setP((prev) => ({ ...prev, ...x }))
   return (
     <div className="space-y-4">
       <IzborTereta p={p} set={set} id="statika-mesto" visina={visina} />
+
+      <div>
+        <Naslov>Zatege po dužini hale</Naslov>
+        <ZategePoDuzini zategeInfo={zategeInfo} />
+      </div>
 
       <div>
         <Naslov>Okolina hale</Naslov>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { getLetveRaspored } from '@/lib/kalkulacija'
 import { psiSnega } from '@/lib/statika/opterecenja'
-import { najUdeo } from './sigurnost'
+import { dovoljno, najUdeo } from './sigurnost'
 
 const pokreni = (lib, ulaz, p) => lib.izracunajStatiku({
   ...ulaz,
@@ -70,4 +70,43 @@ export function useVarijante(varijante, podesavanja, lib) {
     return () => clearTimeout(tajmer)
   }, [kljuc]) // eslint-disable-line react-hooks/exhaustive-deps
   return stanje.za === kljuc ? stanje.rez : {}
+}
+
+const najgoreOd = (rez) => rez.tabela.reduce((b, t) => (najUdeo(t) > najUdeo(b) ? t : b))
+
+/**
+ * Za halu ispod propisa: koje pojačanje je dovoljno za propis.
+ * plan: { rez, cene, izbor, sklop(izbor) => { ulaz, cena, opis }, jaci(izbor, rez) => izbor | null }. Vraća { jaca }, null kad nije nađeno; undefined dok se računa.
+ */
+export function useNosivost(plan, podesavanja, lib) {
+  const [stanje, setStanje] = useState({ za: null })
+  const kljuc = lib && plan ? JSON.stringify([plan.rez.model.cfg, plan.izbor, plan.cene, opterecenja(podesavanja)]) : null
+  useEffect(() => {
+    if (!kljuc) return undefined
+    let otkazano = false
+    const racunaj = async (ulaz) => {
+      await new Promise((gotovo) => { setTimeout(gotovo, 30) })
+      if (otkazano) throw new Error('otkazano')
+      return pokreni(lib, ulaz, podesavanja)
+    }
+    const nadji = async () => {
+      let [izbor, r, jaca] = [plan.izbor, plan.rez, null]
+      for (let i = 0; i < 12 && !jaca; i++) {
+        izbor = plan.jaci(izbor, r)
+        if (!izbor) break
+        const { ulaz, cena, opis } = plan.sklop(izbor)
+        r = await racunaj(ulaz)
+        const udeo = najUdeo(najgoreOd(r))
+        if (dovoljno(udeo)) jaca = { izbor, cena, opis, udeo }
+      }
+      if (!otkazano) setStanje({ za: kljuc, jaca })
+    }
+    nadji().catch((err) => {
+      if (otkazano) return
+      console.error('Nosivost:', err)
+      setStanje({ za: kljuc, jaca: null })
+    })
+    return () => { otkazano = true }
+  }, [kljuc]) // eslint-disable-line react-hooks/exhaustive-deps
+  return stanje.za === kljuc ? stanje : {}
 }

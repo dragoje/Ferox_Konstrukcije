@@ -9,12 +9,14 @@ import { readFileSync } from 'node:fs'
 import { MESTA, teretZaMesto, raspakujNaselja, nadjiNaselja, blizuCega, razdaljina } from '../lib/statika/mesta.js'
 import { nadjiStopu, proveriStopu, preporuciTemelje } from '../lib/statika/temelji.js'
 import { izracunajStatiku } from '../lib/statika/index.js'
-import { getKomadiRoznjace, opisKomadaRoznjace } from '../lib/halaGeometrija.js'
+import { getKomadiRoznjace, opisKomadaRoznjace, getBinderSaKrajem, getBinderMere, getVisinaNaKraju, KRAJ_BINDERA } from '../lib/halaGeometrija.js'
+import { dovoljnoZaTekst, kolikoDrzi, periodSnega, periodVetra, tekstNosivosti, zatvorenostHale } from '../lib/nosivostTekst.js'
 import { presekZatege } from '../lib/statika/model.js'
+import { vezaStuba } from '../lib/statika/spoj.js'
 import { STUBOVI_PO_DUZINI, STUBOVI_KALKAN_MANJI, BINDERI_PO_SIRINI, BINDERI_PARALELNI, ROZNJACE, RESETKE } from '../data/konstrukcijaData.js'
 import {
   getLetveRaspored, getZategeRaspored, getResetkeRaspored, getResetkeDelovi, getStubLengthFromShedHeight, getSuggestedBrojBindera,
-  getSuggestedStubIndex, getSuggestedStubKalkanIndex, getSuggestedTipRoznjace, getWidthCategory,
+  getZategePoDuzini, getSuggestedStubIndex, getSuggestedStubKalkanIndex, getSuggestedTipRoznjace, getWidthCategory,
   izracunajKonstrukciju, kgPoMetruProfila, TIPOVI_ZATEGA, getVisineParalelne, getStuboviZaDuzinu, getStubZaDuzinu,
 } from '../lib/kalkulacija.js'
 
@@ -495,4 +497,120 @@ test('sigurnosni faktor: 1,5 je tačno granica propisa, a sneg uz vetar iznad 10
   assert.ok(uzVetar(0.7).every((f) => Math.abs(f - 1.05) < 1e-9) && uzVetar(undefined).every((f) => f === 0.75))
   const stub = (psiS) => izracunajStatiku({ ...HALA, sk: 2.5, vb: 21, psiS }).tabela.find((t) => t.grupa === 'stub').oba.u
   assert.ok(stub(0.7) > stub(0.5))
+})
+
+test('binder sa visinom na kraju: samoprovera, masa i veća nosivost', () => {
+  const uloga = (r, g) => { const t = r.tabela.find((x) => x.grupa === g); return Math.max(t.sneg.udeo, t.vetar.udeo, t.oba.udeo) }
+  for (const width of [10, 11, 12, 13, 14, 15, 16, 17, 18]) {
+    const osnovni = BINDERI_PO_SIRINI[width][0]
+    assert.equal(getBinderSaKrajem(osnovni, width, 0), osnovni)
+    const racun = (kraj, dodatak) => {
+      const b = getBinderSaKrajem(osnovni, width, kraj)
+      return izracunajStatiku(hala({ length: 8, width, height: 4, sk: 1.5, zatege: true, binderProfili: b.profili, binderKrajCm: kraj, ...dodatak }))
+    }
+    const bez = racun(0)
+    let [masa, najslabiji] = [osnovni.masa, Math.max(...['gornji', 'donji', 'ispuna'].map((g) => uloga(bez, g)))]
+    for (const kraj of KRAJ_BINDERA.opcije.slice(1)) {
+      const b = getBinderSaKrajem(osnovni, width, kraj)
+      assert.ok(b.masa > masa && b.masa % 5 === 0 && b.masa < osnovni.masa * 1.3, `${width} ${kraj} ${b.masa}`)
+      const tezina = (x) => x.profili.reduce((z, p) => z + kgPoMetruProfila(p.tip, p.debljina) * p.duzina, 0)
+      assert.ok(b.masa - osnovni.masa >= tezina(b) - tezina(osnovni) - 1e-6)
+      masa = b.masa
+      if (kraj === 30) continue
+      const r = racun(kraj)
+      assert.ok(r.kontrole.ok, `${width} ${kraj}`)
+      const sada = Math.max(...['gornji', 'donji', 'ispuna'].map((g) => uloga(r, g)))
+      assert.ok(sada < 0.87 * najslabiji, `${width} m, ${kraj} cm: ${sada} prema ${najslabiji}`)
+      assert.ok(r.ugibi.binder.mm < bez.ugibi.binder.mm)
+      // Krajnji stubići su od profila pojasa i stoje tačno iznad oslonca
+      const m = r.model
+      const stubici = m.stapovi.filter((st) => st.okvir === 0 && st.grupa !== 'stub' && Math.abs(m.cvorovi[st.i].z - m.cvorovi[st.j].z) < 1e-9 && Math.abs(m.cvorovi[st.i].z) > width / 2 - 0.2)
+      assert.ok(stubici.length >= 2 && stubici.some((st) => m.cvorovi[st.i].z < 0) && stubici.some((st) => m.cvorovi[st.i].z > 0), `${width} ${stubici.length}`)
+    }
+  }
+  // Visina: cev 80 dole, razmak, kosa cev 80 gore
+  const mere = getBinderMere(12, 2, BINDERI_PO_SIRINI[12][0].profili, null, 0, 0.2)
+  assert.equal(getVisinaNaKraju(mere), Math.round(100 * (0.08 + 0.2 + 0.08 / Math.cos(Math.PI / 18))))
+  const profili = getBinderSaKrajem(BINDERI_PO_SIRINI[12][0], 12, 20).profili
+  for (const dodatak of [
+    { rs: 1, zatege: true }, { rs: 2, letve: true }, { kal: 2, letve: true }, { streha: { tip: 'uvuceni', napred: 1, pozadi: 1.5 } }, { streha: { tip: 'pojas', napred: 0.8, pozadi: 0.5 }, letve: true },
+  ]) assert.ok(izracunajStatiku(hala({ length: 12, width: 12, height: 4, binderProfili: profili, binderKrajCm: 20, ...dodatak })).kontrole.ok, JSON.stringify(dodatak))
+})
+
+test('tekst o nosivosti za kupca', () => {
+  const HALA = { length: 20, width: 10, height: 4 }
+  const p = { mesto: 'Čačak', zvanicno: true, rucno: false }
+  const rez = izracunajStatiku(hala({ ...HALA, sk: 1, vb: 19 }))
+  const t = tekstNosivosti({ rez, p, faktor: '1,6' })
+  assert.match(t, /^Koliko drži konstrukcija 20m x 10m x 4m\n\n/)
+  assert.match(t, /u mestu Čačak:\n- sneg od 82 kg po kvadratu krova, što je oko 40 cm slegnutog snega, ukupno oko 16 t na celom krovu/)
+  assert.match(t, /je 1,6, što znači da bi izdržala 1,6 puta veći teret od navedenog\. Propis traži najmanje 1,5\./)
+  assert.match(t, /otvorena, bez zidova/)
+  assert.match(tekstNosivosti({ rez, p: { rucno: true }, faktor: '1,6' }), /računata za ovaj sneg i vetar:[\s\S]*Pre gradnje proverite/)
+  assert.equal(zatvorenostHale(rez), 'otvorena')
+  assert.equal(zatvorenostHale(izracunajStatiku(hala({ ...HALA, letve: true }))), 'zatvorena')
+})
+
+test('tekst za halu ispod propisa: šta drži, koliko često dolazi jači vetar i cena jače varijante', () => {
+  // EN 1991-1-4, izraz 4.2: 50 godina za propisani vetar, 10 godina za 0,9 puta manju brzinu
+  blizu(periodVetra(1), 50, 1e-9)
+  blizu(periodVetra(0.902 ** 2), 10, 0.02)
+  const rez = izracunajStatiku(hala({ length: 20, width: 10, height: 4, sk: 1, vb: 21 }))
+  const p = { mesto: 'Beograd', zvanicno: true }
+  blizu(periodSnega(1), 50, 2e-3)
+  const jaca = { cena: 6000, opis: ['stubovi 120x120 x 3.8mm umesto 100x100 x 3.8mm'], faktor: '1,6' }
+  const t = tekstNosivosti({ rez, p, faktor: '1,3', zatege: { cena: '51 €' }, ispod: { udeo: 1 / 1.32, cena: 5350, jaca } })
+  assert.match(t, /Jeftinija varijanta, 5\.350 €\nRačunata je za slabiji sneg i vetar/)
+  assert.match(t, /sneg do 70 kg po kvadratu \(oko 35 cm\), a jači dolazi otprilike jednom u 20 godina\n- vetar do \d+ km\/h, a jači dolazi otprilike jednom u 10 godina/)
+  assert.match(t, /izdržava, ali sa rezervom od 1,3 umesto 1,5 puta/)
+  assert.match(t, /Varijanta po propisu, 6\.000 € \(650 € više\)/)
+  assert.match(t, /u jednom polju po dužini hale\..*koštaju 51 €/)
+  assert.match(tekstNosivosti({ rez, p, faktor: '0,9', ispod: { udeo: 1 / 0.95, cena: 5350, jaca: null } }), /po proračunu ne izdržava, pa bi tada mogla da se ošteti ili da padne[\s\S]*možemo da izračunamo/)
+  assert.ok(dovoljnoZaTekst(kolikoDrzi(rez, 1 / 1.3)) && !dovoljnoZaTekst(kolikoDrzi(rez, 1 / 0.5)))
+  // Na smanjenom teretu je rezerva zaista bar 1,5
+  const HALA = hala({ length: 20, width: 12, height: 4 })
+  const naj = (r) => Math.max(...r.tabela.flatMap((x) => ['sneg', 'vetar', 'oba'].map((k) => x[k]?.udeo || 0)))
+  const k = 1 / (TRAZENI_FAKTOR * naj(izracunajStatiku({ ...HALA, sk: 1, vb: 21 })))
+  assert.ok(k < 1)
+  blizu(naj(izracunajStatiku({ ...HALA, sk: k, vb: 21 * Math.sqrt(k) })), 1 / TRAZENI_FAKTOR, 0.01)
+})
+
+test('zatege po dužini: X u jednom polju na obe duže strane, bez kalkana, krova i ulaza ispod rešetke', () => {
+  const osnova = { length: 20, width: 12, height: 4, padKrova: 2, brojBindera: 6, kalkanskihPocetak: 0, kalkanskihKraj: 0 }
+  const { raspored, izmene } = getZategePoDuzini(osnova)
+  for (const z of raspored.zidovi) assert.deepEqual(z.polja.flatMap((x, i) => (x.izabrano ? [i] : [])), z.kalkan ? [] : [0])
+  assert.equal(raspored.krov.brojIzabranih, 0)
+  assert.equal(getZategeRaspored({ ...osnova, izmene }).ukupnoMetara, raspored.ukupnoMetara)
+  const { oseStubova } = getResetkeRaspored(6, 20, null, null)
+  const sa = getZategePoDuzini({ ...osnova, resetkeStrane: 1, resetkeOse: oseStubova }).raspored.zidovi.find((z) => z.saResetkama)
+  assert.ok(sa.polja.every((x) => !x.izabrano || x.sirina < 6))
+  // Bez zatega je stub i po dužini hale konzola
+  const HALA = hala({ length: 20, width: 15, height: 5 })
+  const [bez, uz] = [null, getZategePoDuzini(HALA).raspored].map((zatege) => izracunajStatiku({ ...HALA, zatege }))
+  const u = (r) => { const x = r.tabela.find((y) => y.grupa === 'stub'); return Math.max(x.sneg.udeo, x.vetar.udeo, x.oba.udeo) }
+  assert.ok(uz.kontrole.ok && u(uz) < 0.9 * u(bez))
+})
+
+test('vijčana veza stuba i bindera: nosivost ručno i manji moment u stubu', () => {
+  // Ručno za stub 100, pojas 60, ploču 10 mm i rupu 20 mm od ivice: m = 90 − 20 − 30 − 3,4 = 36,6 mm, krak 80 mm
+  const m = 0.07 - 0.03 - 0.8 * 0.003 * Math.SQRT2
+  const leff = 2 * m + 0.625 * 0.02 + 0.02
+  const rucno = ((4 * 0.25 * leff * 0.01 ** 2 * 235e3) / m) * 0.08
+  const v = vezaStuba({ stub: 0.1, pojas: 0.06, t: 0.01 })
+  blizu(v.MRd, rucno, 1e-6)
+  assert.ok(vezaStuba({ stub: 0.1, pojas: 0.06, t: 0.012 }).MRd > 1.3 * v.MRd)
+  assert.equal(vezaStuba({ stub: 0.08, pojas: 0.06, t: 0.01 }), null)
+
+  const osnova = hala({ length: 20, width: 12, height: 4 })
+  const b = getBinderSaKrajem(BINDERI_PO_SIRINI[12][0], 12, 20)
+  const cfg = { ...osnova, binderProfili: b.profili, binderKrajCm: 20, zatege: getZategePoDuzini(osnova).raspored }
+  const [zglob, veza] = [null, 10].map((plocaSpojaMm) => izracunajStatiku({ ...cfg, plocaSpojaMm }))
+  const u = (r, g) => { const x = r.tabela.find((y) => y.grupa === g); return Math.max(x.sneg.udeo, x.vetar.udeo, x.oba.udeo) }
+  assert.ok(zglob.kontrole.ok && veza.kontrole.ok)
+  assert.ok(u(veza, 'stub') < 0.7 * u(zglob, 'stub') && u(veza, 'spoj') < 1 / TRAZENI_FAKTOR)
+  assert.ok(veza.ugibi.stub.mm < 0.7 * zglob.ugibi.stub.mm && veza.temelj.moment < zglob.temelj.moment)
+  // Prvi i poslednji binder ostaju zglobni
+  assert.ok(veza.model.stapovi.filter((st) => st.grupa === 'spoj').every((st) => st.okvir > 0 && st.okvir < veza.model.X.length - 1))
+  // Ravnoteža: sila koja u spoj ulazi iz stuba izlazi u binder (samoprovera), a moment u spoju je bar deo momenta konzole
+  assert.equal(izracunajStatiku({ ...cfg, plocaSpojaMm: 10, sk: 0.7, vb: 15 }).tabela.some((t) => t.grupa === 'spoj'), false)
 })

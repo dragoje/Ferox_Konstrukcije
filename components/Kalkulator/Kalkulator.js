@@ -5,10 +5,12 @@ import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import jsPDF from 'jspdf'
 import BetonskeStope from './BetonskeStope'
+import DodatakNosivost from './DodatakNosivost'
 import { preporuciTemelje } from '@/lib/statika/temelji'
-import { POCETNA_PODESAVANJA } from './StatikaPanel'
+import { TRAZENI_FAKTOR } from '@/lib/statika/opterecenja'
+import { ZategePoDuzini, POCETNA_PODESAVANJA } from './StatikaPanel'
 import { dovoljno, faktorTekst, najUdeo } from './sigurnost'
-import { useStatika, useVarijante } from './useStatika'
+import { useNosivost, useStatika, useVarijante } from './useStatika'
 import Shed3DVisualization from './Shed3DVisualization'
 import StuboviPlanView from './StuboviPlanView'
 import PoljaZidova from './PoljaZidova'
@@ -48,6 +50,7 @@ import {
   getSuggestedStubKalkanIndex,
   getLetveRaspored,
   getZategeRaspored,
+  getZategePoDuzini,
   TIPOVI_ZATEGA,
   getSuggestedBrojRedova,
   getSuggestedTipLetve,
@@ -61,7 +64,7 @@ import {
   izdrziPrepust,
 } from '@/lib/kalkulacija'
 import { addProjekat } from '@/lib/projektiStorage'
-import { getDonjiPojas } from '@/lib/halaGeometrija'
+import { getDonjiPojas, getBinderMere, getBinderSaKrajem, getVisinaNaKraju, KRAJ_BINDERA } from '@/lib/halaGeometrija'
 
 const DEFAULT_CENA_PO_KG = 1.6
 const DEFAULT_CENA_MATERIJALA_PO_KG = 0.93 // 109 din/kg, decembar 2026
@@ -136,6 +139,19 @@ const parseDimenzije = (input) => {
 }
 
 const profilTekst = (st) => (st ? `${st.tip.replace('x', ' × ')} × ${parseFloat(st.debljina).toFixed(1).replace('.', ',')}` : 'nema')
+// Debljine ploča na vrhu stuba i na binderu; standard je 10 mm, a razlika u masi je zanemarljiva za cenu po kilogramu
+const PLOCE_SPOJA = [10, 12, 15]
+// Otporni moment cevi, za poređenje stubova
+const otpor = ({ tip, debljina }) => {
+  const [h, b] = tip.split('x').map(Number)
+  const t = 2 * parseFloat(debljina)
+  return (h ** 3 * b - (h - t) ** 3 * (b - t)) / (6 * h)
+}
+// Prvi jači stub koji bi po otpornom momentu trebalo da bude dovoljan (udeo snage raste sa momentom); null = nema jačeg
+const jaciStub = (lista, i, udeo, moze = () => true) => {
+  const jaci = lista.map((st, k) => ({ k, w: otpor(st) })).filter(({ k, w }) => k > i && w > otpor(lista[i]) && moze(k))
+  return (jaci.find(({ w }) => w >= 0.85 * otpor(lista[i]) * udeo * TRAZENI_FAKTOR) || jaci[jaci.length - 1])?.k ?? null
+}
 const profilOpis = (p) => `${p.tip}×${p.debljina}`
 const formatM = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2))
 
@@ -246,6 +262,8 @@ export default function Kalkulator() {
   const [strehaTip, setStrehaTip] = useState('uvuceni') // 'uvuceni' | 'pojas'
   const [strehaCm, setStrehaCm] = useState({ uvuceni: STREHA.uvuceni.podrazumevana, pojas: STREHA.pojas.podrazumevana })
   const [imaZatege, setImaZatege] = useState(false)
+  const [binderKraj, setBinderKraj] = useState(null) // dve vode: visina bindera na kraju u cm; null = predlog po širini
+  const [plocaSpoja, setPlocaSpoja] = useState(PLOCE_SPOJA[0]) // debljina ploča između stuba i bindera, mm
   const [binderTip, setBinderTip] = useState(null) // jedna voda: 'trougao' | 'paralelna'; null = po širini
   const [vezaBindera, setVezaBindera] = useState('strana') // paralelna rešetka: 'strana' (između stubova) | 'vrh' (na stubovima)
   const [stubVisiIndex, setStubVisiIndex] = useState(null) // viša strana uz paralelnu rešetku; null = predlog
@@ -312,7 +330,10 @@ export default function Kalkulator() {
       setBrojBindera(null)
       setBrojResetkiPoStrani(null)
     }
-    if (newWidth !== width) setBrojKalkanskihPoStrani(null)
+    if (newWidth !== width) {
+      setBrojKalkanskihPoStrani(null)
+      setBinderKraj(null)
+    }
     if (newHeight !== height) setBrojRedovaLetvi(null)
     setLength(newLength)
     setWidth(newWidth)
@@ -331,10 +352,15 @@ export default function Kalkulator() {
   const saStrane = paralelna && vezaBindera === 'strana' && !(strehaStrane !== 'bez' && strehaTip === 'uvuceni')
   // Dodatne varijante (viši gornji pojas) nema svaka širina; bez njih se vraća na standardnu, a ne na najskuplju
   const binderIndex = binderNivo < binderVarijante.length ? binderNivo : binderNivo > 2 ? 0 : binderVarijante.length - 1
-  const sirovBinder = (v) => getBinderSaDodatkom(v || null, paralelna && !saStrane ? POJAS_NA_VRHU_STUBA[widthCategory] : 0)
+  // Široki binderi na dve vode ne idu u nulu na kraju: tamo su pojasevi najopterećeniji
+  const biraKraj = padKrova === 2 && width >= KRAJ_BINDERA.odSirine
+  const predlogKraja = width > KRAJ_BINDERA.odSirine ? KRAJ_BINDERA.predlog : 0
+  const binderKrajCm = biraKraj ? binderKraj ?? predlogKraja : 0
+  const sirovBinder = (v, kraj = binderKrajCm) => getBinderSaKrajem(getBinderSaDodatkom(v || null, paralelna && !saStrane ? POJAS_NA_VRHU_STUBA[widthCategory] : 0), width, kraj)
   const binderData = sirovBinder(binderVarijante[binderIndex])
   const dostupniBinderi = binderData?.profili || []
   const binderVisinaCm = paralelna ? binderData.visina : null
+  const krajUkupnoCm = (kraj) => getVisinaNaKraju(getBinderMere(width, 2, dostupniBinderi, null, 0, kraj / 100))
 
   // --- Stubovi ---
   const dodatakStuba = saStrane ? binderVisinaCm / 100 - parseInt(dostupniBinderi[0].tip, 10) / 1000 / Math.cos((PAD_KROVA_STEPENI[1] * Math.PI) / 180) : 0
@@ -490,6 +516,8 @@ export default function Kalkulator() {
     izmene: izmeneZatega,
   }
   const zatege = imaZatege ? getZategeRaspored(ulazZatega) : null
+  // Dok tačna polja nisu izabrana, proračun ih ipak uzima po dužini hale, jer će ih biti; u cenu ne ulaze
+  const zategePoDuzini = imaZatege ? null : getZategePoDuzini(ulazZatega)
   const zatega = TIPOVI_ZATEGA[zategaTip]
   // Polja koja su kod letvi ostavljena otvorena (vrata), a u njih je stavljen X
   const zategePrekoVrata = zatege && letve
@@ -543,11 +571,17 @@ export default function Kalkulator() {
     } : {}),
   }
   const calculations = izracunajKonstrukciju(ulazCene)
+  const cenaBezKraja = binderKrajCm > 0 ? izracunajKonstrukciju({ ...ulazCene, binder: sirovBinder(binderVarijante[binderIndex], 0) }).ukupnaCenaPreZaokruzivanja : 0
   const imaKalkanske = calculations.brojKalkanskih > 0
   const imaLetvi = calculations.letveMetara > 0
   const imaIzabranihZatega = zatege?.brojX > 0
   const zategeOpis = `${zatega.naziv} ${zatega.opis}`
   const letveKolicina = `${calculations.letveMetara} m · ${sBrojem(calculations.letveSipki, ['šipka', 'šipke', 'šipki'])} od 6 m · ${formatKg(calculations.ukupnaTezinaLetvi)} kg`
+  const cenaPoDuzini = zategePoDuzini ? izracunajKonstrukciju({ ...ulazCene, zategeMetara: zategePoDuzini.raspored.ukupnoMetara }).ukupnaCenaPreZaokruzivanja - calculations.ukupnaCenaPreZaokruzivanja : 0
+  const zategeInfo = {
+    izabrane: imaZatege, cena: `${Math.round(cenaPoDuzini)} €`,
+    dodaj: () => { setIzmeneZatega(zategePoDuzini.izmene); setImaZatege(true) },
+  }
   const resetkaData = RESETKE[resetkaNivo]
   const otpadMetara = nizaPreko6 ? Math.ceil(visinaNizih / 3) * 3 - visinaNizih : 6 - parseFloat(stubDuzina)
   const imaStubovaUzResetke = calculations.brojStubovaUzResetke > 0
@@ -584,42 +618,67 @@ export default function Kalkulator() {
     kalkanskihKraj,
     streha,
     binderVisinaCm,
+    binderKrajCm,
     binderSaStrane: saStrane,
+    plocaSpojaMm: paralelna ? null : plocaSpoja,
     stubV: paralelna ? profilStuba(stubVisi) : null,
     letve,
-    zatege,
+    zatege: zatege || zategePoDuzini?.raspored || null,
     zategaTip,
     krov: obloga === 'lim' ? 'lim' : 'panel',
   } : null
   const statika = useStatika(statikaUlaz, podesavanjaStatike, analiza ? 120 : 600)
 
-  // Koji stub je dovoljan: svi profili za ovu visinu, i zatege koje vetar vode kroz krov do kalkana; uz svaki razlika u ceni
-  const varijanteUlaz = analiza && statikaKartica === 'pojacanja' && statikaUlaz ? (() => {
-    const cena = calculations.ukupnaCenaPreZaokruzivanja
-    const glavni = paralelna ? stuboviVisi : dostupniStubovi
-    const glavniIndex = paralelna ? stubVisiIdx : dostupniStubovi.indexOf(selectedStub)
-    const lista = glavni.map((st, i) => {
-      const niziIndex = paralelna ? dostupniStubovi.findIndex((x) => x.tip === st.tip && x.debljina === st.debljina) : i
-      const nizi = paralelna ? dostupniStubovi[niziIndex] || null : st
-      if (!nizi) return null
-      const sadasnji = i === glavniIndex && nizi === selectedStub
-      const uzResetke = calculations.straneSaResetkama > 0 ? stuboviUzResetke[Math.max(stubUzResetkeIdx, i)] : stubUzResetke
-      const novaCena = izracunajKonstrukciju({
-        ...ulazCene, stub: nizi, stubUzResetke: uzResetke,
+  // Šta se menja u ceni, u statici i u izboru kad se uzme i-ti profil glavnog stuba (uz njega idu niži stubovi i stubovi uz rešetke)
+  const glavniStubovi = paralelna ? stuboviVisi : dostupniStubovi
+  const glavniIndex = paralelna ? stubVisiIdx : dostupniStubovi.indexOf(selectedStub)
+  const uzStub = (i) => {
+    const st = glavniStubovi[i]
+    const niziIndex = paralelna ? dostupniStubovi.findIndex((x) => x.tip === st.tip && x.debljina === st.debljina) : i
+    const nizi = dostupniStubovi[niziIndex]
+    if (!nizi) return null
+    const uzResetke = calculations.straneSaResetkama > 0 ? stuboviUzResetke[Math.max(stubUzResetkeIdx, i)] : stubUzResetke
+    return {
+      nizi,
+      cena: {
+        stub: nizi, stubUzResetke: uzResetke,
         ankerPlocaCena: ANKER_PLOCA_CENA[nizi.tip] || 0,
         ankerSrafData: ANKER_SRAFO_CENA.find((x) => x.tip === nizi.tip) || null,
         ankerPlocaCenaUzResetke: ANKER_PLOCA_CENA[uzResetke.tip] || 0,
         ankerSrafDataUzResetke: ANKER_SRAFO_CENA.find((x) => x.tip === uzResetke.tip) || null,
         ...(paralelna ? { stubVisi: st, stubUzResetkeNizi: getStubZaDuzinu(uzResetke, visinaNizih, katalogStubova) } : {}),
-      }).ukupnaCenaPreZaokruzivanja
-      return {
-        kljuc: `${st.tip}x${st.debljina}`, vrsta: 'stub', naziv: profilTekst(st), sadasnji, kandidati: [{ opis: paralelna ? 'isti profil na nižoj i na višoj strani' : null, razlika: novaCena - cena,
-        ulaz: { ...statikaUlaz, stub: profilStuba(nizi), stubR: profilStuba(uzResetke), ...(paralelna ? { stubV: profilStuba(st) } : {}) },
-        primeni: () => {
-          setSelectedStubIndex(niziIndex)
-          if (paralelna) setStubVisiIndex(i)
-          if (calculations.straneSaResetkama > 0) setStubUzResetkeIndex(Math.max(stubUzResetkeIdx, i))
-        } }],
+      },
+      ulaz: { stub: profilStuba(nizi), stubR: profilStuba(uzResetke), ...(paralelna ? { stubV: profilStuba(st) } : {}) },
+      primeni: () => {
+        setSelectedStubIndex(niziIndex)
+        if (paralelna) setStubVisiIndex(i)
+        if (calculations.straneSaResetkama > 0) setStubUzResetkeIndex(Math.max(stubUzResetkeIdx, i))
+      },
+    }
+  }
+  // Zatege koje su već tu, i još: krov = X u prvom polju krova (drži bindere da se ne prevrnu), dva = X i u poslednjem polju na dužim stranama
+  const josZatega = ({ krov, dva }) => {
+    const prazno = getZategeRaspored(ulazZatega)
+    const izmene = { ...(zatege ? izmeneZatega : zategePoDuzini.izmene) }
+    if (krov) izmene[prazno.krov.polja[0].kljuc] = true
+    if (dva) for (const zid of prazno.zidovi.filter((z) => !z.kalkan)) {
+      const uska = zid.polja.filter((p) => p.sirina < 1.5 * razmakIzmedjuStubova)
+      if (uska.length) izmene[uska[uska.length - 1].kljuc] = true
+    }
+    return { raspored: getZategeRaspored({ ...ulazZatega, izmene }), primeni: () => { setIzmeneZatega(izmene); setImaZatege(true) } }
+  }
+
+  // Koji stub je dovoljan: svi profili za ovu visinu, i zatege koje vetar vode kroz krov do kalkana; uz svaki razlika u ceni
+  const varijanteUlaz = analiza && statikaKartica === 'pojacanja' && statikaUlaz ? (() => {
+    const cena = calculations.ukupnaCenaPreZaokruzivanja
+    const lista = glavniStubovi.map((st, i) => {
+      const uz = uzStub(i)
+      return uz && {
+        kljuc: `${st.tip}x${st.debljina}`, vrsta: 'stub', naziv: profilTekst(st), sadasnji: i === glavniIndex && uz.nizi === selectedStub, kandidati: [{
+          opis: paralelna ? 'isti profil na nižoj i na višoj strani' : null,
+          razlika: izracunajKonstrukciju({ ...ulazCene, ...uz.cena }).ukupnaCenaPreZaokruzivanja - cena,
+          ulaz: { ...statikaUlaz, ...uz.ulaz }, primeni: uz.primeni,
+        }],
       }
     }).filter(Boolean)
     if (!lista.some((v) => v.sadasnji)) {
@@ -668,18 +727,26 @@ export default function Kalkulator() {
         }],
       }
     })
-    // X u jednom polju krova: drži bindere da se ne prevrnu
-    const praznoZatege = getZategeRaspored(ulazZatega)
-    const izmeneKrov = zatege ? { ...izmeneZatega } : Object.fromEntries([...praznoZatege.zidovi.flatMap((z) => z.polja), ...praznoZatege.krov.polja].map((p) => [p.kljuc, false]))
-    izmeneKrov[praznoZatege.krov.polja[0].kljuc] = true
-    if (!zatege?.krov.brojIzabranih) {
-      const uKrovu = getZategeRaspored({ ...ulazZatega, izmene: izmeneKrov })
+    const visiKraj = biraKraj ? KRAJ_BINDERA.opcije.find((v) => v > binderKrajCm) : null
+    if (visiKraj) {
+      const b = sirovBinder(binderVarijante[binderIndex], visiKraj)
+      binderi.push({
+        kljuc: `kraj${visiKraj}`, vrsta: 'binder', naziv: `Sadašnji binder, ${visiKraj} cm na kraju`,
+        kandidati: [{
+          opis: `ispuna ${profilTekst(b.profili[1])}, ${b.masa} kg`,
+          razlika: izracunajKonstrukciju({ ...ulazCene, binder: b }).ukupnaCenaPreZaokruzivanja - cena,
+          ulaz: { ...statikaUlaz, binderProfili: b.profili, binderKrajCm: visiKraj }, primeni: () => setBinderKraj(visiKraj),
+        }],
+      })
+    }
+    if (!statikaUlaz.zatege?.krov.brojIzabranih) {
+      const { raspored: uKrovu, primeni } = josZatega({ krov: true })
       binderi.push({
         kljuc: 'krovneZatege', vrsta: 'binder', zatege: true, naziv: 'Sadašnji binder + X u krovu',
         kandidati: [{
-          opis: `${zatega.naziv}, samo prvo polje krova, ${uKrovu.ukupnoMetara - (zatege?.ukupnoMetara || 0)} m`,
+          opis: `${zatega.naziv}, ${zatege ? 'samo prvo polje krova' : 'prvo polje krova i po dužini'}, ${uKrovu.ukupnoMetara - (zatege?.ukupnoMetara || 0)} m`,
           razlika: izracunajKonstrukciju({ ...ulazCene, zategeMetara: uKrovu.ukupnoMetara }).ukupnaCenaPreZaokruzivanja - cena,
-          ulaz: { ...statikaUlaz, zatege: uKrovu }, primeni: () => { setIzmeneZatega(izmeneKrov); setImaZatege(true) },
+          ulaz: { ...statikaUlaz, zatege: uKrovu }, primeni,
         }],
       })
       if (binderi.length === 1) binderi.unshift({ kljuc: 'sadasnjiBinder', vrsta: 'binder', sadasnji: true, naziv: `${binderData?.nosivost || 'Sadašnji binder'}`, kandidati: [{ razlika: 0, ulaz: statikaUlaz }] })
@@ -694,6 +761,100 @@ export default function Kalkulator() {
     return [...lista, ...binderi, ...roznjace]
   })() : null
   const rezultatiVarijanti = useVarijante(varijanteUlaz, podesavanjaStatike, statika.lib)
+
+  // --- Tekst o nosivosti: za halu ispod propisa se traži šta ipak drži i koje pojačanje je dovoljno za propis ---
+  const najveca = statika.rez ? statika.rez.tabela.map((t) => ({ naziv: t.naziv.toLowerCase(), udeo: najUdeo(t) })).sort((x, y) => y.udeo - x.udeo) : null
+  const poPropisu = Boolean(najveca) && dovoljno(najveca[0].udeo)
+  const sadasnjiIzbor = { stub: glavniIndex, kalkan: stubKalkanIdx, binder: binderIndex, kraj: binderKrajCm, xKrov: false, xDva: false, ploca: plocaSpoja, roznjaca: tipRoznjace, resetka: resetkaNivo }
+  const primeniIzbor = (n) => {
+    if (n.stub !== sadasnjiIzbor.stub) uzStub(n.stub).primeni()
+    if (n.kalkan !== sadasnjiIzbor.kalkan) setStubKalkanIndex(n.kalkan)
+    if (n.binder !== sadasnjiIzbor.binder) setBinderNivo(n.binder)
+    if (n.kraj !== sadasnjiIzbor.kraj) setBinderKraj(n.kraj)
+    if (n.xKrov || n.xDva) josZatega({ krov: n.xKrov, dva: n.xDva }).primeni()
+    if (n.ploca !== sadasnjiIzbor.ploca) setPlocaSpoja(n.ploca)
+    if (n.roznjaca !== sadasnjiIzbor.roznjaca) setTipRoznjace(n.roznjaca)
+    if (n.resetka !== sadasnjiIzbor.resetka) setResetkaNivo(n.resetka)
+  }
+  const sklopZa = (n) => {
+    const s = sadasnjiIzbor
+    const [cene, ulaz, opis] = [{}, {}, []]
+    const umesto = (naziv, novi, stari) => opis.push(`${naziv} ${novi} umesto ${stari}`)
+    if (n.stub !== s.stub) {
+      const uz = uzStub(n.stub)
+      Object.assign(cene, uz.cena)
+      Object.assign(ulaz, uz.ulaz)
+      umesto('stubovi', stubOpis(glavniStubovi[n.stub]), stubOpis(glavniStubovi[s.stub]))
+    }
+    if (n.kalkan !== s.kalkan) {
+      const sk = stuboviZaKalkan[n.kalkan]
+      Object.assign(cene, {
+        stubKalkan: sk, ankerPlocaCenaKalkan: ANKER_PLOCA_CENA[sk.tip] || 0, ankerSrafDataKalkan: ANKER_SRAFO_CENA.find((x) => x.tip === sk.tip) || null,
+        ...(ulazCene.stuboviKalkan ? { stuboviKalkan: Array.from({ length: (kalkanskihPocetak > 0) + (kalkanskihKraj > 0) }, () => duzineKalkanskih.map((d) => getStubZaDuzinu(sk, d, katalogStubova))).flat() } : {}),
+      })
+      ulaz.stubK = profilStuba(sk)
+      umesto('kalkanski stubovi', stubOpis(sk), stubOpis(stubKalkan))
+    }
+    if (n.binder !== s.binder || n.kraj !== s.kraj) {
+      const b = sirovBinder(binderVarijante[n.binder], n.kraj)
+      cene.binder = b
+      Object.assign(ulaz, { binderProfili: b.profili, brojRoznjaca: b.roznjace[padKrova], binderKrajCm: n.kraj })
+      if (n.binder !== s.binder) opis.push(`jači binderi, ${b.masa} kg umesto ${binderData.masa} kg po komadu`)
+      if (n.kraj !== s.kraj) opis.push(`binderi na kraju visoki ${krajUkupnoCm(n.kraj)} cm umesto ${krajUkupnoCm(s.kraj)} cm`)
+    }
+    if (n.xKrov || n.xDva) {
+      const { raspored } = josZatega({ krov: n.xKrov, dva: n.xDva })
+      cene.zategeMetara = raspored.ukupnoMetara
+      ulaz.zatege = raspored
+      opis.push(`zatege u krst (X) ${[(n.xDva || !zatege) && `u ${n.xDva ? 'dva polja' : 'jednom polju'} po dužini`, n.xKrov && 'u krovu'].filter(Boolean).join(' i ')}${zatege ? '' : ', uračunate u cenu'}`)
+    }
+    if (n.ploca !== s.ploca) {
+      ulaz.plocaSpojaMm = n.ploca
+      opis.push(`ploče između stuba i bindera ${n.ploca} mm umesto ${s.ploca} mm`)
+    }
+    if (n.roznjaca !== s.roznjaca) {
+      cene.roznjaca = ROZNJACE[n.roznjaca]['2.8']
+      ulaz.roznjacaTip = n.roznjaca
+      umesto('rožnjače', n.roznjaca, s.roznjaca)
+    }
+    if (n.resetka !== s.resetka) {
+      cene.resetka = RESETKE[n.resetka]
+      ulaz.resetkaProfili = RESETKE[n.resetka].profili
+      opis.push('jači rešetkasti nosači')
+    }
+    return { cena: izracunajKonstrukciju({ ...ulazCene, ...cene }).ukupnaCena, ulaz: { ...statikaUlaz, ...ulaz }, opis }
+  }
+  // Pojačava samo ono što u rezultatu ne prolazi; null kad za neki deo nema jačeg
+  const jaciIzbor = (n, rez) => {
+    const slabi = Object.fromEntries(rez.tabela.map((t) => [t.grupa, najUdeo(t)]).filter(([, udeo]) => !dovoljno(udeo)))
+    const novi = { ...n }
+    // Podignut kraj bindera često reši i stub, jer tek tada binder može da ga pridrži preko ploča; zato se proba prvi
+    if (biraKraj && !n.kraj && (slabi.stub || slabi.ispuna || slabi.donji)) return { ...n, kraj: KRAJ_BINDERA.predlog }
+    // Rožnjaču za dlaku ispod granice opterećuju zatege iz jednog polja, pa je drugo polje jeftinije od jače rožnjače
+    if (slabi.roznjaca < 1.03 / TRAZENI_FAKTOR && !n.xDva) { novi.xDva = true; delete slabi.roznjaca }
+    for (const [grupa, udeo] of Object.entries(slabi)) {
+      if (grupa === 'stub') novi.stub = jaciStub(glavniStubovi, n.stub, udeo, (i) => uzStub(i))
+      else if (grupa === 'kalkanski') novi.kalkan = jaciStub(stuboviZaKalkan, n.kalkan, udeo)
+      else if (grupa === 'roznjaca') novi.roznjaca = Object.keys(ROZNJACE).find((tip, i, svi) => i > svi.indexOf(n.roznjaca) && ROZNJACE[tip]['2.8']) ?? null
+      else if (grupa === 'resetka') novi.resetka = n.resetka + 1 < RESETKE.length ? n.resetka + 1 : null
+      else if (grupa === 'spoj') novi.ploca = PLOCE_SPOJA.find((t) => t > n.ploca) ?? null
+      else if (grupa === 'zatega' && !n.xDva) novi.xDva = true
+      else if (!['gornji', 'donji', 'ispuna'].includes(grupa)) return null
+    }
+    if (slabi.gornji || slabi.donji || slabi.ispuna) {
+      if (slabi.gornji && !rez.prevrtanje.krovneZatege && rez.prevrtanje.alfa < 3) novi.xKrov = true
+      else if (biraKraj && !n.kraj) novi.kraj = KRAJ_BINDERA.predlog
+      else if (paralelna) return null
+      else {
+        const mase = binderVarijante.map((v, i) => ({ i, masa: sirovBinder(v, n.kraj).masa }))
+        novi.binder = mase.filter((m) => m.masa > mase[n.binder].masa).sort((x, y) => x.masa - y.masa)[0]?.i ?? null
+      }
+    }
+    return Object.values(novi).includes(null) || JSON.stringify(novi) === JSON.stringify(n) ? null : novi
+  }
+  const nosivostPlan = otvoren === 'nosivost' && !statika.racuna && statika.rez?.kontrole.ok && !poPropisu
+    ? { rez: statika.rez, izbor: sadasnjiIzbor, cene: [calculations.ukupnaCena, pricePerKg], sklop: sklopZa, jaci: jaciIzbor } : null
+  const nalazNosivosti = useNosivost(nosivostPlan, podesavanjaStatike, statika.lib)
 
   // Funkcija za eksport u PDF
   const exportToPDF = () => {
@@ -776,7 +937,7 @@ export default function Kalkulator() {
     doc.setFontSize(10)
     doc.setFont('helvetica', 'normal')
     if (binderData) {
-      doc.text(`Tip: ${posebanDonji ? profiliBindera : `${binderData.nosivost} nosivost`}${paralelna ? `, paralelna resetka ${binderVisinaCm} cm` : ''}`, 20, yPos)
+      doc.text(`Tip: ${posebanDonji ? profiliBindera : `${binderData.nosivost} nosivost`}${paralelna ? `, paralelna resetka ${binderVisinaCm} cm` : ''}${binderKrajCm > 0 ? `, na kraju visok ${krajUkupnoCm(binderKrajCm)} cm` : ''}`, 20, yPos)
       yPos += 5
       doc.text(`Masa bindera: ${calculations.tezinaBindera}kg`, 20, yPos)
       doc.text(`Broj bindera: ${calculations.brojBindera}`, 20, yPos + 5)
@@ -895,7 +1056,7 @@ export default function Kalkulator() {
       if (stubUzResetkeDrugaciji) ponudaText += `Stubovi uz rešetke: ${stubOpis(stubUzResetke)}\n`
     }
     if (dostupniBinderi.length > 0) {
-      ponudaText += `Binderi: ${profiliBindera}${paralelna ? `, paralelna rešetka visine ${binderVisinaCm} cm` : ''}\n`
+      ponudaText += `Binderi: ${profiliBindera}${paralelna ? `, paralelna rešetka visine ${binderVisinaCm} cm` : ''}${binderKrajCm > 0 ? `, na kraju visoki ${krajUkupnoCm(binderKrajCm)} cm` : ''}\n`
     }
     if (roznjacaData) {
       ponudaText += `Rožnjače: ${tipRoznjace} x 2.8mm\n`
@@ -953,10 +1114,10 @@ export default function Kalkulator() {
     return ponudaText
   }
 
-  const copyPonudaToClipboard = async () => {
-    const ponudaText = formatPonudaForEmail()
+  // sta: 'ponuda' ili 'nosivost', da se zna koje dugme piše „Kopirano“
+  const kopirajTekst = async (sta, ponudaText) => {
     const showCopied = () => {
-      setCopiedNotification(true)
+      setCopiedNotification(sta)
       setTimeout(() => setCopiedNotification(false), 2000)
     }
     try {
@@ -1000,7 +1161,7 @@ export default function Kalkulator() {
       brojBindera: calculations.brojBindera,
       ukupanBrojRoznjaca: calculations.ukupanBrojRoznjaca,
       tipStubova: selectedStub ? `${selectedStub.tip} x ${selectedStub.debljina}${imaVisih ? `, viši ${stubOpis(stubVisi)}` : ''}` : null,
-      tipBindera: dostupniBinderi.length > 0 ? `${profiliBindera}${paralelna ? `, paralelna rešetka ${binderVisinaCm} cm, ispod rešetke ${metriTekst(height)} i ${metriTekst(visaSvetla)} m` : ''}` : null,
+      tipBindera: dostupniBinderi.length > 0 ? `${profiliBindera}${paralelna ? `, paralelna rešetka ${binderVisinaCm} cm, ispod rešetke ${metriTekst(height)} i ${metriTekst(visaSvetla)} m` : ''}${binderKrajCm > 0 ? `, na kraju visok ${krajUkupnoCm(binderKrajCm)} cm (${binderKrajCm} cm između pojaseva)` : ''}` : null,
       tipRoznjaca: tipRoznjace ? `${tipRoznjace} x 2.8mm` : null,
       ukupnaTezina: calculations.ukupnaTezina,
       ukupnaTezinaStubova: calculations.ukupnaTezinaStubova,
@@ -1091,7 +1252,6 @@ export default function Kalkulator() {
   const red = { otvoren, setOtvoren }
   const profili = (lista, predlog) => lista.map((st, i) => ({ value: i, tip: st.tip, debljina: st.debljina, predlog: i === predlog }))
   // Da li hala drži: iz istog proračuna kao analiza
-  const najveca = statika.rez ? statika.rez.tabela.map((t) => ({ naziv: t.naziv.toLowerCase(), udeo: najUdeo(t) })).sort((x, y) => y.udeo - x.udeo) : null
   const drzi = !najveca ? { tekst: statika.racuna ? 'računam...' : '' } : dovoljno(najveca[0].udeo)
     ? { tekst: `drži, faktor ${faktorTekst(najveca[0].udeo)}`, ton: 'text-green-700' }
     : { tekst: `slabo: ${najveca[0].naziv}`, ton: 'text-red-700' }
@@ -1138,12 +1298,14 @@ export default function Kalkulator() {
           zategaTip={zategaTip}
           streha={streha}
           binderVisinaCm={binderVisinaCm}
+          binderKrajCm={binderKrajCm}
           binderSaStrane={saStrane}
           stubTipVisi={paralelna ? stubVisi?.tip : null}
           brojAnkerPloca={includeAnkerPloca ? calculations.brojAnkerisanih : 0}
           statika={statikaUlaz ? statika : null}
           podesavanja={podesavanjaStatike}
           setPodesavanja={setPodesavanjaStatike}
+          zategeInfo={zategeInfo}
           analiza={analiza}
           setAnaliza={setAnaliza}
           akcijeRef={akcijeRef}
@@ -1204,6 +1366,23 @@ export default function Kalkulator() {
           />
           <p className="mb-2 mt-4 text-sm font-medium text-gray-600">Broj bindera</p>
           <OptionButtons ariaLabel="Broj bindera" stretch value={finalBrojBindera} onChange={setBrojBindera} options={brojBinderaOpcije} />
+          {biraKraj && (
+            <>
+              <p className="mb-2 mt-4 text-sm font-medium text-gray-600">Visina na kraju, između cevi</p>
+              <OptionButtons ariaLabel="Visina bindera na kraju" stretch value={binderKrajCm} onChange={setBinderKraj} options={KRAJ_BINDERA.opcije.map((v) => ({ value: v, label: v ? `${v} cm` : 'Bez', suggested: v === predlogKraja }))} />
+              <Napomena>
+                {binderKrajCm > 0
+                  ? `Zajedno sa cevima je na kraju visok ${krajUkupnoCm(binderKrajCm)} cm, a krov je viši za ${binderKrajCm} cm. Skuplje je oko ${eur(calculations.ukupnaCenaPreZaokruzivanja - cenaBezKraja)} za celu halu nego kad se cevi na kraju spoje.`
+                  : 'Cevi se na kraju spajaju, pa je tu binder najslabiji. Sa 20 cm nosi više i manje se savija.'}
+              </Napomena>
+            </>
+          )}
+          {!paralelna && (
+            <>
+              <p className="mb-2 mt-4 text-sm font-medium text-gray-600">Ploče između stuba i bindera</p>
+              <OptionButtons ariaLabel="Debljina ploča između stuba i bindera" stretch value={plocaSpoja} onChange={setPlocaSpoja} options={PLOCE_SPOJA.map((v) => ({ value: v, label: `${v} mm` }))} />
+            </>
+          )}
           {paralelniBinderi && (
             <>
               <p className="mb-2 mt-4 text-sm font-medium text-gray-600">Oblik</p>
@@ -1248,6 +1427,16 @@ export default function Kalkulator() {
               ))}
 </div>
         </Red>
+
+        {statikaUlaz && (
+          <Red {...red} id="nosivost" naziv="Dodatak: koliko drži" vrednost={!najveca ? drzi.tekst : poPropisu ? 'po propisu' : 'ispod propisa'} ton={!najveca || poPropisu ? drzi.ton : najveca[0].udeo > 1 ? 'text-red-700' : 'text-amber-800'}>
+            <DodatakNosivost
+              statika={statika} p={podesavanjaStatike} najslabije={najveca?.[0]} poPropisu={poPropisu} nalaz={nalazNosivosti} zategeInfo={zategeInfo} cena={calculations.ukupnaCena} eur={eur}
+              kopirano={copiedNotification === 'nosivost'} onKopiraj={(tekst) => kopirajTekst('nosivost', tekst)}
+              onTeret={() => otvoriStatiku('teret')} onPojacanja={() => otvoriStatiku('pojacanja')} onJaca={primeniIzbor}
+            />
+          </Red>
+        )}
 
         <Grupa>Dodaci</Grupa>
         <Red {...red} id="kalkan" naziv="Kalkanski stubovi" vrednost={imaKalkanske ? `${calculations.brojKalkanskih} kom, ${stubKalkan.tip}` : 'bez'} ton={imaKalkanske ? '' : 'text-gray-500'}>
@@ -1309,6 +1498,11 @@ export default function Kalkulator() {
                     { value: true, label: 'Izaberi polja' },
                   ]}
                 />
+                {!zatege && (
+                  <div className="mt-4">
+                    <ZategePoDuzini zategeInfo={zategeInfo} />
+                  </div>
+                )}
                 {zatege && (
                   <div className="mt-3 space-y-3.5 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
                     <div>
@@ -1744,7 +1938,7 @@ export default function Kalkulator() {
 
       {!analiza && <DonjaTraka
         cena={eur(calculations.ukupnaCena)} opis={`${formatKg(calculations.ukupnaTezina).replace(',', '.')} kg`}
-        slika={slikaStanje} tekst={copiedNotification} onSlika={() => akcijeRef.current?.kopirajSliku()} onTekst={copyPonudaToClipboard}
+        slika={slikaStanje} tekst={copiedNotification === 'ponuda'} onSlika={() => akcijeRef.current?.kopirajSliku()} onTekst={() => kopirajTekst('ponuda', formatPonudaForEmail())}
       />}
 
       {/* Modal Kreiraj projekat */}
