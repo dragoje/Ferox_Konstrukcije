@@ -614,3 +614,13 @@ test('vijčana veza stuba i bindera: nosivost ručno i manji moment u stubu', ()
   // Ravnoteža: sila koja u spoj ulazi iz stuba izlazi u binder (samoprovera), a moment u spoju je bar deo momenta konzole
   assert.equal(izracunajStatiku({ ...cfg, plocaSpojaMm: 10, sk: 0.7, vb: 15 }).tabela.some((t) => t.grupa === 'spoj'), false)
 })
+
+test('duboko uvučeni stubovi: samoprovera, konzola se spušta, a predugačka ne prolazi', () => {
+  const naj = (r) => Math.max(...r.tabela.flatMap((x) => ['sneg', 'vetar', 'oba'].map((k) => x[k]?.udeo || 0)))
+  const osnova = { length: 16, width: 8, height: 4, plocaSpojaMm: 10 }
+  const racun = (napred, pozadi) => izracunajStatiku(hala({ ...osnova, streha: { tip: 'uvuceni', napred, pozadi } }))
+  const [kratka, duga, preduga] = [racun(0, 2), racun(0, 4.5), racun(0, 6)]
+  for (const r of [kratka, duga, preduga, racun(3, 3), racun(4, 0)]) assert.ok(r.kontrole.ok)
+  assert.ok(duga.ugibi.binder.mm > 10 && preduga.ugibi.binder.mm > 2 * duga.ugibi.binder.mm)
+  assert.ok(naj(preduga) > 1 && naj(preduga) > naj(duga) && naj(duga) > naj(kratka))
+})

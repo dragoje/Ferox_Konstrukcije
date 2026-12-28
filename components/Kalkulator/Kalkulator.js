@@ -139,8 +139,7 @@ const parseDimenzije = (input) => {
 }
 
 const profilTekst = (st) => (st ? `${st.tip.replace('x', ' × ')} × ${parseFloat(st.debljina).toFixed(1).replace('.', ',')}` : 'nema')
-// Debljine ploča na vrhu stuba i na binderu; standard je 10 mm, a razlika u masi je zanemarljiva za cenu po kilogramu
-const PLOCE_SPOJA = [10, 12, 15]
+const PLOCA_SPOJA_MM = 10 // ploče na vrhu stuba i na binderu su uvek iste debljine
 // Otporni moment cevi, za poređenje stubova
 const otpor = ({ tip, debljina }) => {
   const [h, b] = tip.split('x').map(Number)
@@ -263,7 +262,6 @@ export default function Kalkulator() {
   const [strehaCm, setStrehaCm] = useState({ uvuceni: STREHA.uvuceni.podrazumevana, pojas: STREHA.pojas.podrazumevana })
   const [imaZatege, setImaZatege] = useState(false)
   const [binderKraj, setBinderKraj] = useState(null) // dve vode: visina bindera na kraju u cm; null = predlog po širini
-  const [plocaSpoja, setPlocaSpoja] = useState(PLOCE_SPOJA[0]) // debljina ploča između stuba i bindera, mm
   const [binderTip, setBinderTip] = useState(null) // jedna voda: 'trougao' | 'paralelna'; null = po širini
   const [vezaBindera, setVezaBindera] = useState('strana') // paralelna rešetka: 'strana' (između stubova) | 'vrh' (na stubovima)
   const [stubVisiIndex, setStubVisiIndex] = useState(null) // viša strana uz paralelnu rešetku; null = predlog
@@ -398,7 +396,8 @@ export default function Kalkulator() {
 
   // --- Streha: uvučeni stubovi ili produžen gornji pojas ---
   const imaStrehu = strehaStrane !== 'bez'
-  const strehaMax = strehaTip === 'uvuceni' ? Math.floor((width * 100) / 3 / 10) * 10 : STREHA.pojas.max
+  // Stubovi mogu da se uvuku dok između njih ne ostane najmanji razmak; da li binder to drži, pokazuje proračun
+  const strehaMax = strehaTip === 'uvuceni' ? ((width - STREHA.uvuceni.izmedjuStubova) * 100) / (strehaStrane === 'obe' ? 2 : 1) : STREHA.pojas.max
   const strehaDuzina = Math.min(strehaCm[strehaTip], strehaMax) / 100
   const streha = imaStrehu
     ? { tip: strehaTip, napred: strehaStrane === 'pozadi' ? 0 : strehaDuzina, pozadi: strehaStrane === 'napred' ? 0 : strehaDuzina }
@@ -620,7 +619,7 @@ export default function Kalkulator() {
     binderVisinaCm,
     binderKrajCm,
     binderSaStrane: saStrane,
-    plocaSpojaMm: paralelna ? null : plocaSpoja,
+    plocaSpojaMm: paralelna ? null : PLOCA_SPOJA_MM,
     stubV: paralelna ? profilStuba(stubVisi) : null,
     letve,
     zatege: zatege || zategePoDuzini?.raspored || null,
@@ -765,14 +764,13 @@ export default function Kalkulator() {
   // --- Tekst o nosivosti: za halu ispod propisa se traži šta ipak drži i koje pojačanje je dovoljno za propis ---
   const najveca = statika.rez ? statika.rez.tabela.map((t) => ({ naziv: t.naziv.toLowerCase(), udeo: najUdeo(t) })).sort((x, y) => y.udeo - x.udeo) : null
   const poPropisu = Boolean(najveca) && dovoljno(najveca[0].udeo)
-  const sadasnjiIzbor = { stub: glavniIndex, kalkan: stubKalkanIdx, binder: binderIndex, kraj: binderKrajCm, xKrov: false, xDva: false, ploca: plocaSpoja, roznjaca: tipRoznjace, resetka: resetkaNivo }
+  const sadasnjiIzbor = { stub: glavniIndex, kalkan: stubKalkanIdx, binder: binderIndex, kraj: binderKrajCm, xKrov: false, xDva: false, roznjaca: tipRoznjace, resetka: resetkaNivo }
   const primeniIzbor = (n) => {
     if (n.stub !== sadasnjiIzbor.stub) uzStub(n.stub).primeni()
     if (n.kalkan !== sadasnjiIzbor.kalkan) setStubKalkanIndex(n.kalkan)
     if (n.binder !== sadasnjiIzbor.binder) setBinderNivo(n.binder)
     if (n.kraj !== sadasnjiIzbor.kraj) setBinderKraj(n.kraj)
     if (n.xKrov || n.xDva) josZatega({ krov: n.xKrov, dva: n.xDva }).primeni()
-    if (n.ploca !== sadasnjiIzbor.ploca) setPlocaSpoja(n.ploca)
     if (n.roznjaca !== sadasnjiIzbor.roznjaca) setTipRoznjace(n.roznjaca)
     if (n.resetka !== sadasnjiIzbor.resetka) setResetkaNivo(n.resetka)
   }
@@ -808,10 +806,6 @@ export default function Kalkulator() {
       ulaz.zatege = raspored
       opis.push(`zatege u krst (X) ${[(n.xDva || !zatege) && `u ${n.xDva ? 'dva polja' : 'jednom polju'} po dužini`, n.xKrov && 'u krovu'].filter(Boolean).join(' i ')}${zatege ? '' : ', uračunate u cenu'}`)
     }
-    if (n.ploca !== s.ploca) {
-      ulaz.plocaSpojaMm = n.ploca
-      opis.push(`ploče između stuba i bindera ${n.ploca} mm umesto ${s.ploca} mm`)
-    }
     if (n.roznjaca !== s.roznjaca) {
       cene.roznjaca = ROZNJACE[n.roznjaca]['2.8']
       ulaz.roznjacaTip = n.roznjaca
@@ -833,11 +827,11 @@ export default function Kalkulator() {
     // Rožnjaču za dlaku ispod granice opterećuju zatege iz jednog polja, pa je drugo polje jeftinije od jače rožnjače
     if (slabi.roznjaca < 1.03 / TRAZENI_FAKTOR && !n.xDva) { novi.xDva = true; delete slabi.roznjaca }
     for (const [grupa, udeo] of Object.entries(slabi)) {
-      if (grupa === 'stub') novi.stub = jaciStub(glavniStubovi, n.stub, udeo, (i) => uzStub(i))
+      // Jači stub ima i širu ploču, a uz njega spoj manje pomaže, pa rešava i spoj
+      if (grupa === 'stub' || grupa === 'spoj') novi.stub = jaciStub(glavniStubovi, n.stub, udeo, (i) => uzStub(i))
       else if (grupa === 'kalkanski') novi.kalkan = jaciStub(stuboviZaKalkan, n.kalkan, udeo)
       else if (grupa === 'roznjaca') novi.roznjaca = Object.keys(ROZNJACE).find((tip, i, svi) => i > svi.indexOf(n.roznjaca) && ROZNJACE[tip]['2.8']) ?? null
       else if (grupa === 'resetka') novi.resetka = n.resetka + 1 < RESETKE.length ? n.resetka + 1 : null
-      else if (grupa === 'spoj') novi.ploca = PLOCE_SPOJA.find((t) => t > n.ploca) ?? null
       else if (grupa === 'zatega' && !n.xDva) novi.xDva = true
       else if (!['gornji', 'donji', 'ispuna'].includes(grupa)) return null
     }
@@ -1377,12 +1371,6 @@ export default function Kalkulator() {
               </Napomena>
             </>
           )}
-          {!paralelna && (
-            <>
-              <p className="mb-2 mt-4 text-sm font-medium text-gray-600">Ploče između stuba i bindera</p>
-              <OptionButtons ariaLabel="Debljina ploča između stuba i bindera" stretch value={plocaSpoja} onChange={setPlocaSpoja} options={PLOCE_SPOJA.map((v) => ({ value: v, label: `${v} mm` }))} />
-            </>
-          )}
           {paralelniBinderi && (
             <>
               <p className="mb-2 mt-4 text-sm font-medium text-gray-600">Oblik</p>
@@ -1679,6 +1667,11 @@ export default function Kalkulator() {
                           : `Krov prelazi preko stubova. Dodato: ${sBrojem(calculations.dodatneRoznjace, ['rožnjača', 'rožnjače', 'rožnjača'])} i ${calculations.tezinaPrepusta} kg po binderu, uračunato u cenu.`}
                       </p>
                     </div>
+                    {najveca && !statika.racuna && (
+                      <p className={`rounded-md px-3 py-2.5 text-sm leading-relaxed ${poPropisu ? 'bg-green-50 text-green-900' : 'bg-amber-50 text-amber-900'}`} role="status">
+                        {poPropisu ? `Hala sa ovom strehom ispunjava propis, faktor je ${faktorTekst(najveca[0].udeo)}.` : `Hala je sa ovom strehom ispod propisa, faktor je ${faktorTekst(najveca[0].udeo)}, a treba 1,5. Najslabije: ${najveca[0].naziv}.`}
+                      </p>
+                    )}
                     {prepustPredugacak && (
                       <p className="rounded-md bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
                         Pojas {pojasBindera.tip}×{pojasBindera.debljina} je preslab za prepust od {strehaM} m pri razmaku bindera {razmakIzmedjuStubova.toFixed(2)} m (sneg 1 kN/m²). Skratite strehu, uzmite jači binder ili dodajte kosnik.

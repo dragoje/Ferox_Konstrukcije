@@ -34,7 +34,7 @@ const POMOC = {
   roznjaca: 'Pomaže jača rožnjača ili gušći binderi.',
   zatega: 'Pomaže X u još nekom polju, ili cev 40x40 umesto šipke.',
   kosnik: 'Pomaže jači kosnik.',
-  spoj: 'Pomažu deblje ploče na vrhu stuba.',
+  spoj: 'Pomaže jači stub, jer onda spoj manje nosi.',
 }
 
 // Klase posledica iz EN 1990, prilog B: opterećenje puta 0,9 / 1,0 / 1,1, zaokruženo naviše

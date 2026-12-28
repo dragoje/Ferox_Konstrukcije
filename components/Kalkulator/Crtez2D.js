@@ -113,6 +113,9 @@ export function nacrtajBinder(ctx, w, h, crtez, { font, prikaz = { k: 1, x: 0, y
     const sirina = Math.max(...legenda.map((l) => ctx.measureText(l.tekst).width)) + pismo * 1.3
     const xl = cx - sirina / 2
     let y = Y(0) - prostor / 2 - ((legenda.length - 1) * red) / 2
+    // Uvučen stub ume da prođe baš tuda, pa spisak dobija belu podlogu
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(xl - pismo * 0.6, y - red * 0.7, sirina + pismo * 1.2, red * (legenda.length + 0.4))
     for (const l of legenda) {
       ctx.fillStyle = l.boja
       ctx.fillRect(xl, y - pismo * 0.4, pismo * 0.8, pismo * 0.8)
