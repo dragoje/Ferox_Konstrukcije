@@ -7,7 +7,7 @@ import jsPDF from 'jspdf'
 import BetonskeStope from './BetonskeStope'
 import DodatakNosivost from './DodatakNosivost'
 import { preporuciTemelje } from '@/lib/statika/temelji'
-import { TRAZENI_FAKTOR } from '@/lib/statika/opterecenja'
+import { TRAZENI_FAKTOR, kgNaKrovu } from '@/lib/statika/opterecenja'
 import { ZategePoDuzini, POCETNA_PODESAVANJA } from './StatikaPanel'
 import { dovoljno, faktorTekst, najUdeo } from './sigurnost'
 import { useNosivost, useStatika, useVarijante } from './useStatika'
@@ -20,6 +20,7 @@ import { Presek, IzborKrova, Mere, Red, RedVeza, IzborProfila, Napomena, Grupa, 
 import {
   STUBOVI_PO_DUZINI,
   STUBOVI_KALKAN_MANJI,
+  PROFILI_BINDERICA,
   BINDERI_PO_SIRINI,
   BINDERI_PARALELNI,
   POJAS_NA_VRHU_STUBA,
@@ -61,10 +62,11 @@ import {
   ODMAK_LETVI,
   STREHA,
   getSirinaIzmedjuZidova,
+  duzinaBinderica,
   izdrziPrepust,
 } from '@/lib/kalkulacija'
 import { addProjekat } from '@/lib/projektiStorage'
-import { getDonjiPojas, getBinderMere, getBinderSaKrajem, getVisinaNaKraju, KRAJ_BINDERA } from '@/lib/halaGeometrija'
+import { getDonjiPojas, getBinderMere, getBinderici, parseProfileM, getBinderSaKrajem, getVisinaNaKraju, KRAJ_BINDERA } from '@/lib/halaGeometrija'
 
 const DEFAULT_CENA_PO_KG = 1.6
 const DEFAULT_CENA_MATERIJALA_PO_KG = 0.93 // 109 din/kg, decembar 2026
@@ -258,8 +260,11 @@ export default function Kalkulator() {
   const [letveUCeni, setLetveUCeni] = useState(false)
 
   const [strehaStrane, setStrehaStrane] = useState('bez') // 'bez' | 'napred' | 'pozadi' | 'obe'
-  const [strehaTip, setStrehaTip] = useState('uvuceni') // 'uvuceni' | 'pojas'
-  const [strehaCm, setStrehaCm] = useState({ uvuceni: STREHA.uvuceni.podrazumevana, pojas: STREHA.pojas.podrazumevana })
+  const [strehaTip, setStrehaTip] = useState('uvuceni') // 'uvuceni' | 'pojas' | 'binder'
+  const [strehaCm, setStrehaCm] = useState({ uvuceni: STREHA.uvuceni.podrazumevana, pojas: STREHA.pojas.podrazumevana, binder: STREHA.binder.podrazumevana })
+  const [strehaNaStubovima, setStrehaNaStubovima] = useState(false) // binderić: red stubova na kraju strehe
+  const [bindericIndex, setBindericIndex] = useState(0) // iz PROFILI_BINDERICA
+  const [stubStreheIndex, setStubStreheIndex] = useState(null) // null = predlog
   const [imaZatege, setImaZatege] = useState(false)
   const [binderKraj, setBinderKraj] = useState(null) // dve vode: visina bindera na kraju u cm; null = predlog po širini
   const [binderTip, setBinderTip] = useState(null) // jedna voda: 'trougao' | 'paralelna'; null = po širini
@@ -375,6 +380,7 @@ export default function Kalkulator() {
     setStubUzResetkeIndex(null)
     setStubKalkanIndex(null)
     setStubVisiIndex(null)
+    setStubStreheIndex(null)
   }, [height, stubDuzina])
 
   const suggestedBrojBindera = getSuggestedBrojBindera(length)
@@ -394,14 +400,24 @@ export default function Kalkulator() {
   const ankerPlocaCenaPoStubu = selectedStub ? ANKER_PLOCA_CENA[selectedStub.tip] || 0 : 0
   const ankerSrafData = selectedStub ? ANKER_SRAFO_CENA.find((item) => item.tip === selectedStub.tip) || null : null
 
-  // --- Streha: uvučeni stubovi ili produžen gornji pojas ---
+  // --- Streha: uvučeni stubovi, produžen gornji pojas, ili poseban binderić sa strane ---
   const imaStrehu = strehaStrane !== 'bez'
   // Stubovi mogu da se uvuku dok između njih ne ostane najmanji razmak; da li binder to drži, pokazuje proračun
-  const strehaMax = strehaTip === 'uvuceni' ? ((width - STREHA.uvuceni.izmedjuStubova) * 100) / (strehaStrane === 'obe' ? 2 : 1) : STREHA.pojas.max
+  const strehaMax = strehaTip === 'uvuceni' ? ((width - STREHA.uvuceni.izmedjuStubova) * 100) / (strehaStrane === 'obe' ? 2 : 1) : STREHA[strehaTip].max
   const strehaDuzina = Math.min(strehaCm[strehaTip], strehaMax) / 100
-  const streha = imaStrehu
-    ? { tip: strehaTip, napred: strehaStrane === 'pozadi' ? 0 : strehaDuzina, pozadi: strehaStrane === 'napred' ? 0 : strehaDuzina }
-    : null
+  const saBindericem = imaStrehu && strehaTip === 'binder'
+  // Binderić se šrafi za stub, a na strani sa rešetkama nema stuba uz svaki binder
+  const straneBezStubovaZaStrehu = saBindericem && getResetkeRaspored(finalBrojBindera, length, brojResetkiPoStrani, resetkeRucneOse).broj > 0
+    ? [resetkeStrane > 0 && 'napred', resetkeStrane > 1 && 'pozadi'].filter(Boolean) : []
+  const strehaPoStrani = (id, suprotna) => (strehaStrane === suprotna || straneBezStubovaZaStrehu.includes(id) ? 0 : strehaDuzina)
+  const stuboviZaStrehu = [...STUBOVI_KALKAN_MANJI['3'], ...STUBOVI_PO_DUZINI['3']]
+  const predlogStubaStrehe = stuboviZaStrehu.findIndex((x) => x.tip === '100x100')
+  const strehaZa = ({ naStubovima, profil, stub }) => ({
+    tip: strehaTip, napred: strehaPoStrani('napred', 'pozadi'), pozadi: strehaPoStrani('pozadi', 'napred'),
+    ...(saBindericem ? { profili: PROFILI_BINDERICA[profil].profili, stub: naStubovima ? { tip: stuboviZaStrehu[stub].tip, debljina: stuboviZaStrehu[stub].debljina } : null } : {}),
+  })
+  const izborStrehe = { naStubovima: strehaNaStubovima, profil: bindericIndex, stub: stubStreheIndex ?? predlogStubaStrehe }
+  const streha = imaStrehu ? strehaZa(izborStrehe) : null
   const sirinaZidova = getSirinaIzmedjuZidova(width, streha)
   const strehaGde = { napred: 'sa prednje strane', pozadi: 'sa zadnje strane', obe: 'sa obe duže strane' }[strehaStrane]
   const strehaM = String(strehaDuzina).replace('.', ',')
@@ -569,7 +585,18 @@ export default function Kalkulator() {
       ankerPoTipu: Object.fromEntries(Object.keys(ANKER_PLOCA_CENA).map((tip) => [tip, { ploca: ANKER_PLOCA_CENA[tip] || 0, sraf: ANKER_SRAFO_CENA.find((x) => x.tip === tip)?.cena || 0 }])),
     } : {}),
   }
+  // Binderići: masa po komadu iz mera, a stub na kraju strehe po svojoj dužini
+  const bindericiZa = (st, binder = binderData, kraj = binderKrajCm) => (st?.tip !== 'binder' ? [] : getBinderici({
+    mere: getBinderMere(width, padKrova, binder.profili, binderVisinaCm ? binderVisinaCm / 100 : null, 0, kraj / 100), streha: st, purlinW: parseProfileM(tipRoznjace, [60, 40])[1], saStrane,
+  }).map((d) => ({ ...d, stub: st.stub ? getStubZaDuzinu({ ploca: 10, ...stuboviZaStrehu.find((x) => x.tip === st.stub.tip && x.debljina === st.stub.debljina) }, height + d.visinaStuba, katalogStubova) : null })))
+  const cenaBinderica = (lista) => ({ binderici: lista.map(({ masa, stub: s }) => ({ masa, stub: s, ankerPloca: s ? ANKER_PLOCA_CENA[s.tip] || 0 : 0, ankerSraf: s ? ANKER_SRAFO_CENA.find((x) => x.tip === s.tip)?.cena || 0 : 0 })) })
+  const binderici = dostupniBinderi.length > 1 ? bindericiZa(streha) : []
+  Object.assign(ulazCene, cenaBinderica(binderici))
   const calculations = izracunajKonstrukciju(ulazCene)
+  const imaBinderice = calculations.brojBinderica > 0
+  const cenaStrehe = imaBinderice ? calculations.ukupnaCenaPreZaokruzivanja - izracunajKonstrukciju({ ...ulazCene, streha: null, binderici: [] }).ukupnaCenaPreZaokruzivanja : 0
+  const profilBinderica = `${PROFILI_BINDERICA[bindericIndex].profili[0].tip} x ${PROFILI_BINDERICA[bindericIndex].profili[0].debljina}`
+  const ispodStreheM = imaBinderice ? Math.floor((height + Math.min(...binderici.map((d) => d.visinaIspod))) * 100 + 1e-6) / 100 : 0
   const cenaBezKraja = binderKrajCm > 0 ? izracunajKonstrukciju({ ...ulazCene, binder: sirovBinder(binderVarijante[binderIndex], 0) }).ukupnaCenaPreZaokruzivanja : 0
   const imaKalkanske = calculations.brojKalkanskih > 0
   const imaLetvi = calculations.letveMetara > 0
@@ -764,7 +791,9 @@ export default function Kalkulator() {
   // --- Tekst o nosivosti: za halu ispod propisa se traži šta ipak drži i koje pojačanje je dovoljno za propis ---
   const najveca = statika.rez ? statika.rez.tabela.map((t) => ({ naziv: t.naziv.toLowerCase(), udeo: najUdeo(t) })).sort((x, y) => y.udeo - x.udeo) : null
   const poPropisu = Boolean(najveca) && dovoljno(najveca[0].udeo)
-  const sadasnjiIzbor = { stub: glavniIndex, kalkan: stubKalkanIdx, binder: binderIndex, kraj: binderKrajCm, xKrov: false, xDva: false, roznjaca: tipRoznjace, resetka: resetkaNivo }
+  // Binderić bez stubova na kraju: propis ne ispunjava baš ono što on opterećuje
+  const bindericPreslab = imaBinderice && !strehaNaStubovima && !statika.racuna && Boolean(statika.rez?.tabela.some((t) => ['stub', 'spoj', 'streha'].includes(t.grupa) && !dovoljno(najUdeo(t))))
+  const sadasnjiIzbor = { stub: glavniIndex, kalkan: stubKalkanIdx, binder: binderIndex, kraj: binderKrajCm, xKrov: false, xDva: false, roznjaca: tipRoznjace, resetka: resetkaNivo, streha: imaBinderice ? izborStrehe : false }
   const primeniIzbor = (n) => {
     if (n.stub !== sadasnjiIzbor.stub) uzStub(n.stub).primeni()
     if (n.kalkan !== sadasnjiIzbor.kalkan) setStubKalkanIndex(n.kalkan)
@@ -773,6 +802,7 @@ export default function Kalkulator() {
     if (n.xKrov || n.xDva) josZatega({ krov: n.xKrov, dva: n.xDva }).primeni()
     if (n.roznjaca !== sadasnjiIzbor.roznjaca) setTipRoznjace(n.roznjaca)
     if (n.resetka !== sadasnjiIzbor.resetka) setResetkaNivo(n.resetka)
+    if (n.streha) { setStrehaNaStubovima(n.streha.naStubovima); setBindericIndex(n.streha.profil); setStubStreheIndex(n.streha.stub) }
   }
   const sklopZa = (n) => {
     const s = sadasnjiIzbor
@@ -816,12 +846,22 @@ export default function Kalkulator() {
       ulaz.resetkaProfili = RESETKE[n.resetka].profili
       opis.push('jači rešetkasti nosači')
     }
+    if (n.streha && JSON.stringify(n.streha) !== JSON.stringify(s.streha)) {
+      const nova = strehaZa(n.streha)
+      Object.assign(ulaz, { streha: nova })
+      Object.assign(cene, { streha: nova }, cenaBinderica(bindericiZa(nova, cene.binder || binderData, n.kraj)))
+      if (n.streha.naStubovima && !s.streha.naStubovima) opis.push(`stubovi ${stubOpis(nova.stub)} na kraju strehe`)
+      else if (n.streha.stub !== s.streha.stub) umesto('stubovi strehe', stubOpis(nova.stub), stubOpis(streha.stub))
+      if (n.streha.profil !== s.streha.profil) umesto('binderići strehe', stubOpis(nova.profili[0]), stubOpis(streha.profili[0]))
+    }
     return { cena: izracunajKonstrukciju({ ...ulazCene, ...cene }).ukupnaCena, ulaz: { ...statikaUlaz, ...ulaz }, opis }
   }
   // Pojačava samo ono što u rezultatu ne prolazi; null kad za neki deo nema jačeg
   const jaciIzbor = (n, rez) => {
     const slabi = Object.fromEntries(rez.tabela.map((t) => [t.grupa, najUdeo(t)]).filter(([, udeo]) => !dovoljno(udeo)))
     const novi = { ...n }
+    // Dugačak binderić bez svojih stubova savija stub hale; red stubova na kraju strehe to skida, i jeftiniji je od jačih stubova
+    if (n.streha && !n.streha.naStubovima && (slabi.stub || slabi.streha)) return { ...n, streha: { ...n.streha, naStubovima: true } }
     // Podignut kraj bindera često reši i stub, jer tek tada binder može da ga pridrži preko ploča; zato se proba prvi
     if (biraKraj && !n.kraj && (slabi.stub || slabi.ispuna || slabi.donji)) return { ...n, kraj: KRAJ_BINDERA.predlog }
     // Rožnjaču za dlaku ispod granice opterećuju zatege iz jednog polja, pa je drugo polje jeftinije od jače rožnjače
@@ -833,6 +873,8 @@ export default function Kalkulator() {
       else if (grupa === 'roznjaca') novi.roznjaca = Object.keys(ROZNJACE).find((tip, i, svi) => i > svi.indexOf(n.roznjaca) && ROZNJACE[tip]['2.8']) ?? null
       else if (grupa === 'resetka') novi.resetka = n.resetka + 1 < RESETKE.length ? n.resetka + 1 : null
       else if (grupa === 'zatega' && !n.xDva) novi.xDva = true
+      else if (grupa === 'streha') novi.streha = n.streha.profil + 1 < PROFILI_BINDERICA.length ? { ...(novi.streha || n.streha), profil: n.streha.profil + 1 } : null
+      else if (grupa === 'stubStrehe') novi.streha = n.streha.stub + 1 < stuboviZaStrehu.length ? { ...(novi.streha || n.streha), stub: n.streha.stub + 1 } : null
       else if (!['gornji', 'donji', 'ispuna'].includes(grupa)) return null
     }
     if (slabi.gornji || slabi.donji || slabi.ispuna) {
@@ -997,8 +1039,12 @@ export default function Kalkulator() {
     }
     if (imaStrehu) {
       pdfOdeljak('Streha', [
-        `${strehaTip === 'uvuceni' ? 'Uvuceni stubovi' : 'Produzen gornji pojas'}: ${strehaM} m, ${strehaGde}`,
+        `${saBindericem ? 'Poseban binder sa strane' : strehaTip === 'uvuceni' ? 'Uvuceni stubovi' : 'Produzen gornji pojas'}: ${strehaM} m, ${strehaGde}`,
         strehaTip === 'uvuceni' ? `Sirina izmedju stubova (spolja): ${formatM(sirinaZidova)} m` : `Dodatnih roznjaca: ${calculations.dodatneRoznjace}`,
+        ...(imaBinderice ? [
+          `Binderi strehe: ${profilBinderica}, ${calculations.brojBinderica} kom, ${calculations.ukupnaTezinaBinderica.toFixed(2)}kg, ${calculations.ukupnaCenaBinderica.toFixed(2)}€`,
+          ...(streha.stub ? [`Stubovi na kraju strehe: ${stubOpis(streha.stub)}, ${calculations.brojStubovaStrehe} kom, ${calculations.ukupnaTezinaStubovaStrehe.toFixed(2)}kg, ${calculations.ukupnaCenaStubovaStrehe.toFixed(2)}€`] : []),
+        ] : []),
       ])
     }
     if (imaKalkanske) {
@@ -1052,6 +1098,10 @@ export default function Kalkulator() {
     if (dostupniBinderi.length > 0) {
       ponudaText += `Binderi: ${profiliBindera}${paralelna ? `, paralelna rešetka visine ${binderVisinaCm} cm` : ''}${binderKrajCm > 0 ? `, na kraju visoki ${krajUkupnoCm(binderKrajCm)} cm` : ''}\n`
     }
+    if (imaBinderice) {
+      ponudaText += `Binderi strehe: ${profilBinderica}\n`
+      if (streha.stub) ponudaText += `Stubovi strehe: ${stubOpis(streha.stub)}\n`
+    }
     if (roznjacaData) {
       ponudaText += `Rožnjače: ${tipRoznjace} x 2.8mm\n`
     }
@@ -1073,7 +1123,9 @@ export default function Kalkulator() {
     if (imaStrehu) {
       ponudaText += strehaTip === 'uvuceni'
         ? `Streha je ${strehaM} m ${strehaGde}, ispod krova: stubovi su uvučeni, pa je zatvoreni deo širok ${formatM(sirinaZidova).replace('.', ',')} m.\n\n`
-        : `Krov ima strehu od ${strehaM} m ${strehaGde}, preko navedene širine hale.\n\n`
+        : saBindericem
+          ? `Krov ima strehu od ${strehaM} m ${strehaGde}, preko navedene širine hale. ${calculations.brojBinderica === 1 ? 'Nosi' : 'Nose'} je ${sBrojem(calculations.brojBinderica, ['poseban manji binder', 'posebna manja bindera', 'posebnih manjih bindera'])}, koji se šrafovima kače na stubove hale${streha.stub ? `, i ${sBrojem(calculations.brojStubovaStrehe, ['stub', 'stuba', 'stubova'])} na kraju strehe` : ', bez dodatnih stubova'}. Visina ispod strehe je ${metriTekst(ispodStreheM)} m.\n\n`
+          : `Krov ima strehu od ${strehaM} m ${strehaGde}, preko navedene širine hale.\n\n`
     }
     if (imaKalkanske) {
       const gde = kalkani === 'oba' ? `(po ${kalkanskihPoStrani} na početku i na kraju hale)` : kalkani === 'pocetak' ? 'na početku hale' : 'na kraju hale'
@@ -1179,7 +1231,7 @@ export default function Kalkulator() {
       tipStubovaUzResetke: imaStubovaUzResetke ? stubOpis(stubUzResetke) : null,
       cenaResetki: calculations.ukupnaCenaResetki,
       ukupnaTezinaResetki: calculations.ukupnaTezinaResetki,
-      streha: imaStrehu ? `${strehaTip === 'uvuceni' ? 'uvučeni stubovi' : 'produžen gornji pojas'} ${strehaM} m, ${strehaGde}` : null,
+      streha: imaStrehu ? `${saBindericem ? 'binderić sa strane' : strehaTip === 'uvuceni' ? 'uvučeni stubovi' : 'produžen gornji pojas'} ${strehaM} m, ${strehaGde}${imaBinderice ? `, ${calculations.brojBinderica} kom ${profilBinderica}${streha.stub ? `, stubovi na kraju ${calculations.brojStubovaStrehe} kom ${stubOpis(streha.stub)}` : ''}` : ''}` : null,
       brojKalkanskih: calculations.brojKalkanskih,
       kalkanski: imaKalkanske ? { pocetak: kalkanskihPocetak, kraj: kalkanskihKraj, tip: stubOpis(stubKalkan) } : null,
       cenaKalkanskih: calculations.ukupnaCenaKalkanskih,
@@ -1647,6 +1699,7 @@ export default function Kalkulator() {
                         options={[
                           { value: 'uvuceni', label: 'Uvučeni stubovi' },
                           { value: 'pojas', label: 'Produžen gornji pojas' },
+                          { value: 'binder', label: 'Binderić sa strane', sub: '1 do 5 m' },
                         ]}
                       />
                     </div>
@@ -1664,10 +1717,56 @@ export default function Kalkulator() {
                       <p className="mt-1.5 text-xs text-gray-500">
                         {strehaTip === 'uvuceni'
                           ? `Krov ostaje širok ${width} m, a zatvoreni deo je ${formatM(sirinaZidova)} m. Cena konstrukcije je ista.`
+                          : saBindericem
+                            ? imaBinderice
+                              ? `Poseban manji binder na svakom stubu, uz stub visok ${Math.round(Math.max(...binderici.map((d) => d.b.visinaUzStub)) * 100)} cm. Ispod strehe ostaje ${metriTekst(ispodStreheM)} m.`
+                              : ''
                           : `Krov prelazi preko stubova. Dodato: ${sBrojem(calculations.dodatneRoznjace, ['rožnjača', 'rožnjače', 'rožnjača'])} i ${calculations.tezinaPrepusta} kg po binderu, uračunato u cenu.`}
                       </p>
                     </div>
-                    {najveca && !statika.racuna && (
+                    {straneBezStubovaZaStrehu.some((id) => strehaStrane === 'obe' || strehaStrane === id) && (
+                      <p className="rounded-md bg-amber-50 px-3 py-2.5 text-sm leading-relaxed text-amber-900">
+                        {resetkeStrane > 1 ? 'Na obe strane' : 'Na prednjoj strani'} su rešetke umesto stubova, pa tu binderić nema na šta da se zašrafi i nije uračunat.
+                      </p>
+                    )}
+                    {imaBinderice && (
+                      <>
+                        <div>
+                          <p className="mb-1.5 text-xs font-medium text-gray-600">Drugi kraj strehe</p>
+                          <OptionButtons
+                            ariaLabel="Stubovi na kraju strehe"
+                            stretch
+                            value={strehaNaStubovima}
+                            onChange={setStrehaNaStubovima}
+                            options={[{ value: false, label: 'Bez stubova' }, { value: true, label: 'Na stubovima' }]}
+                          />
+                        </div>
+                        <div>
+                          <p className="mb-1.5 text-xs font-medium text-gray-600">Profil binderića</p>
+                          <IzborProfila ariaLabel="Profil binderića" value={bindericIndex} onChange={setBindericIndex} opcije={PROFILI_BINDERICA.map((v, i) => ({ value: i, tip: v.profili[0].tip, debljina: v.profili[0].debljina, predlog: i === 0 }))} />
+                        </div>
+                        {strehaNaStubovima && (
+                          <div>
+                            <p className="mb-1.5 text-xs font-medium text-gray-600">Stubovi na kraju strehe</p>
+                            <IzborProfila ariaLabel="Profil stubova strehe" value={izborStrehe.stub} onChange={setStubStreheIndex} opcije={profili(stuboviZaStrehu, predlogStubaStrehe)} />
+                          </div>
+                        )}
+                        <p className="rounded-lg border border-gray-300 bg-white p-3 text-sm text-gray-700">
+                          <span className="block text-lg font-bold tabular-nums text-gray-900">+{eur(cenaStrehe)} za strehu</span>
+                          {sBrojem(calculations.brojBinderica, ['binderić', 'binderića', 'binderića'])} po {binderici.map((d) => d.masa).filter((m, i, sve) => sve.indexOf(m) === i).join(' i ')} kg
+                          {calculations.brojStubovaStrehe > 0 ? `, ${sBrojem(calculations.brojStubovaStrehe, ['stub', 'stuba', 'stubova'])}` : ''} i {sBrojem(calculations.dodatneRoznjace, ['red rožnjača', 'reda rožnjača', 'redova rožnjača'])}. Uračunato u cenu.
+                        </p>
+                        {bindericPreslab && (
+                          <div className="rounded-md bg-red-50 px-3 py-2.5 text-sm leading-relaxed text-red-900">
+                            <p>
+                              Bez svojih stubova streha visi samo na stubovima hale i savija ih. Uz propisanu rezervu hala drži oko {kgNaKrovu(statika.rez.granicni || 0)} kg/m² snega na krovu, a ovde treba {kgNaKrovu(podesavanjaStatike.sk)}.
+                            </p>
+                            <button type="button" onClick={() => setStrehaNaStubovima(true)} className="mt-2.5 min-h-[48px] w-full rounded-md bg-black px-3 font-semibold text-white">Dodaj stubove na kraj strehe</button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {najveca && !statika.racuna && !bindericPreslab && (
                       <p className={`rounded-md px-3 py-2.5 text-sm leading-relaxed ${poPropisu ? 'bg-green-50 text-green-900' : 'bg-amber-50 text-amber-900'}`} role="status">
                         {poPropisu ? `Hala sa ovom strehom ispunjava propis, faktor je ${faktorTekst(najveca[0].udeo)}.` : `Hala je sa ovom strehom ispod propisa, faktor je ${faktorTekst(najveca[0].udeo)}, a treba 1,5. Najslabije: ${najveca[0].naziv}.`}
                       </p>
@@ -1797,6 +1896,20 @@ export default function Kalkulator() {
                   detail={`${calculations.ukupanBrojRoznjaca} m · ${tipRoznjace} · ${formatKg(calculations.ukupnaTezinaRoznjaca)} kg${calculations.dodatneRoznjace > 0 ? ` · +${calculations.dodatneRoznjace} za strehu` : ''}`}
                   value={calculations.ukupnaCenaRoznjaca}
                 />
+                {imaBinderice && (
+                  <CostRow
+                    label="Binderići strehe"
+                    detail={`${calculations.brojBinderica} × ${profilBinderica} · ${formatKg(calculations.ukupnaTezinaBinderica)} kg`}
+                    value={calculations.ukupnaCenaBinderica}
+                  />
+                )}
+                {calculations.brojStubovaStrehe > 0 && (
+                  <CostRow
+                    label="Stubovi strehe"
+                    detail={`${calculations.brojStubovaStrehe} × ${stubOpisKratko(streha.stub)} · ${formatKg(calculations.ukupnaTezinaStubovaStrehe)} kg`}
+                    value={calculations.ukupnaCenaStubovaStrehe}
+                  />
+                )}
                 {calculations.brojResetki > 0 && (
                   <CostRow
                     label="Rešetkasti nosači"

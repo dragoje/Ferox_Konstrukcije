@@ -14,7 +14,7 @@ const PAUZA = 0.5 // s, između faza
 const ogranici = (v, min, max) => Math.min(max, Math.max(min, v))
 
 /** Faze sa početkom i trajanjem u sekundama; `delovi` je broj komada u fazi (0 = faze nema) */
-export function getPlanMontaze({ ankera, stubova, resetki, bindera, redovaRoznjaca, komadaURedu, opisKomada, zatega, letvi, krov, zidovi }) {
+export function getPlanMontaze({ ankera, stubova, resetki, bindera, binderica = 0, stubovaStrehe = false, redovaRoznjaca, komadaURedu, opisKomada, zatega, letvi, krov, zidovi }) {
   const komadaRoznjaca = redovaRoznjaca * komadaURedu
   const faze = [
     { id: 'anker', naziv: 'Anker ploče', delovi: ankera, naDeo: 0.3, max: 5,
@@ -24,6 +24,8 @@ export function getPlanMontaze({ ankera, stubova, resetki, bindera, redovaRoznja
     { id: 'resetka', naziv: 'Rešetke', delovi: resetki, naDeo: 1.2, max: 5, opis: 'Rešetkasti nosači idu na stubove pre bindera, jer binderi naležu na njih.' },
     { id: 'binder', naziv: 'Binderi', delovi: bindera, naDeo: 0.9, max: 9,
       opis: 'Binderi se spuštaju kranom ili viljuškarom i vezuju šrafovima za stubove. Svaki se privremeno osigura od prevrtanja dok ne dođu rožnjače.' },
+    { id: 'streha', naziv: 'Binderići strehe', delovi: binderica, naDeo: 0.6, max: 6,
+      opis: `Manji binderi za strehu (${binderica} kom) šrafe se sa strane na stubove hale${stubovaStrehe ? ', a na drugom kraju ležu na svoje stubove' : ''}.` },
     { id: 'roznjaca', naziv: 'Rožnjače', delovi: komadaRoznjaca, naDeo: 0.2, max: 9,
       opis: `Redova: ${redovaRoznjaca}, u svakom ${opisKomada}. Ukupno ${komadaRoznjaca} kom. Vare se za L-profile na binderima.` },
     { id: 'zatega', naziv: 'Zatege', delovi: zatega, naDeo: 0.4, max: 5, opis: 'Zatege u krst idu samo u izabrana polja. Drže halu da se ne pomera i ne uvija.' },

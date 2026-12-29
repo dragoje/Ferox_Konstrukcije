@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import html2canvas from 'html2canvas'
-import { getResetkeDelovi, getSirinaIzmedjuZidova, prepustPojasa, uvlacenjeStubova } from '@/lib/kalkulacija'
+import { getResetkeDelovi, getSirinaIzmedjuZidova, prepustKrova, uvlacenjeStubova } from '@/lib/kalkulacija'
 
 /**
  * Ptičiji (plan) prikaz pozicija stubova po središnjim osama.
@@ -546,11 +546,11 @@ export default function StuboviPlanView({
               <li>• Ukupna širina konstrukcije (spojne ivice) = {outerWidthCm} cm</li>
               {[['napred', 'donji red'], ['pozadi', 'gornji red']].map(([strana, red]) => {
                 const uvuceno = uvlacenjeStubova(streha, strana)
-                const prepust = prepustPojasa(streha, strana)
+                const prepust = prepustKrova(streha, strana)
                 if (!uvuceno && !prepust) return null
                 return (
                   <li key={`streha-${strana}`}>
-                    • Streha, {red}: {uvuceno ? `spoljna strana stubova uvučena ${formatCm(uvuceno * 100)} cm od ivice krova` : `krov prelazi stubove ${formatCm(prepust * 100)} cm`}
+                    • Streha, {red}: {uvuceno ? `spoljna strana stubova uvučena ${formatCm(uvuceno * 100)} cm od ivice krova` : `krov prelazi stubove ${formatCm(prepust * 100)} cm`}{prepust > 0 && streha.stub ? `; na kraju je red od ${axes} stubova ${streha.stub.tip}, osa na ${formatCm(prepust * 100 - 2 + stubRedCm(strana === 'napred' ? 1 : 0) / 2)} cm od ose stubova hale` : ''}
                   </li>
                 )
               })}

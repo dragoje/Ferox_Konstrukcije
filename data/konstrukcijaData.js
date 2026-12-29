@@ -47,6 +47,8 @@
  * STREHA
  *   uvučeni stubovi: cena konstrukcije ista, binder ostaje pune širine
  *   produžen gornji pojas: masa bindera + dužina po nagibu × kg/m glavnog profila, i rožnjača na kraju svakog prepusta (preko 1,1 m još jedna)
+ *   binderić sa strane: masa iz mera (getMasaBinderica), sa 5 % za varove i sa pločama × cena po kg, naviše na 5 kg; po jedan na svakom binderu.
+ *     Rožnjače kao kod produženog pojasa. Stubovi na kraju strehe idu po ceni stubova.
  *
  * Unosi označeni sa "// novo" dodati su u decembru 2026. po ovim formulama: proverite ih.
  * Nova veličina stuba (npr. 160x160) traži i cenu ploče i cene ankera (ANKER_PLOCA_CENA, ANKER_SRAFO_CENA).
@@ -97,6 +99,11 @@ export const STUBOVI_PO_DUZINI = {
     { tip: '150x150', debljina: '5.8mm', tezina: 160, ploca: 24 },
   ],
 }
+
+// --- Binderić strehe (vidi STREHA): [pojasevi, ispuna], od najlakšeg; masa se računa iz mera ---
+export const PROFILI_BINDERICA = [['80x60', '2.8mm', '40x40'], ['80x60', '3.8mm', '40x40'], ['80x80', '3.8mm', '50x50']].map(([tip, debljina, ispuna]) => ({
+  profili: [{ tip, debljina, uloga: 'pojasevi' }, { tip: ispuna, debljina: '2.8mm', uloga: 'ispuna' }],
+}))
 
 // --- Manji profili samo za kalkanske stubove (80x60 stoji sa 80 mm upravno na zid) --- // novo
 export const STUBOVI_KALKAN_MANJI = {

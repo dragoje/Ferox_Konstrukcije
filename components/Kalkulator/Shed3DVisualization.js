@@ -1,11 +1,11 @@
 'use client'
 
-import { useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { Fragment, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import * as THREE from 'three'
 import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { OrbitControls, Line, Html, Grid } from '@react-three/drei'
-import { getVisineParalelne, TIPOVI_ZATEGA, getResetkaGeometrija, getResetkeDelovi, getVisinaKrova, uvlacenjeStubova, prepustPojasa, getBrojRoznjacaPrepusta, getSirinaIzmedjuZidova } from '@/lib/kalkulacija'
+import { getVisineParalelne, TIPOVI_ZATEGA, getResetkaGeometrija, getResetkeDelovi, getVisinaKrova, uvlacenjeStubova, prepustPojasa, prepustKrova, duzinaBinderica, getBrojRoznjacaPrepusta, getSirinaIzmedjuZidova } from '@/lib/kalkulacija'
 import Crtez2D, { nacrtajBinder } from './Crtez2D'
 import StatikaCrtez2D, { getRam, nacrtajRam } from './StatikaCrtez2D'
 import { pripremiSnimak, nacrtajKadarSnimka, vremeKadra } from './statikaVideo'
@@ -13,7 +13,7 @@ import StatikaScena, { bojaIskoriscenosti, PUNO_OPTERECENJE } from './StatikaSce
 import { kgNaKrovu } from '@/lib/statika/opterecenja'
 import { dovoljno, faktorTekst, najUdeo, udeoTekst } from './sigurnost'
 import StatikaEkran from './StatikaEkran'
-import { parseProfileM, getBinderMere, getVisinaNaKraju, getDonjiPojas, getBinderStubPositions, getIspunaBindera, getIspunaParalelne, getMestaRoznjaca, getKomadiRoznjace, opisKomadaRoznjace } from '@/lib/halaGeometrija'
+import { parseProfileM, getBinderMere, getBinderici, PLOCA_BINDERICA, getVisinaNaKraju, getDonjiPojas, getBinderStubPositions, getIspunaBindera, getIspunaParalelne, getMestaRoznjaca, getKomadiRoznjace, opisKomadaRoznjace } from '@/lib/halaGeometrija'
 import { Deo, MontazaKontekst, MontazaSat, MontazaKomande, getPlanMontaze, getFazaIndex } from './Montaza'
 import { VideoNapredak, VideoGotov } from './VideoMontaze'
 import { VIDEO, getMereVidea, napraviVideo } from '@/lib/montazaVideo'
@@ -290,6 +290,39 @@ function getBinderTacke(mere, padKrova, profili, stubPositions, prepust = { napr
     const [b1, t1] = ivica(w / 2)
     const [b2, t2] = ivica(-w / 2)
     ispuna([b1, b2, t2, t1])
+  }
+  return delovi
+}
+
+/** Binderić strehe u istim merama kao binder: { tacke: [[z, y]], sirina, boja }, y od vrha stuba hale */
+function getTackeBinderica({ b, znak }, profilStuba) {
+  const T = (tacke) => tacke.map(([t, y]) => [b.z(t), y])
+  const glavni = (tacke, sirina = b.W) => ({ tacke: T(tacke), sirina, boja: VIS_COLORS.binderMain })
+  const { Hp, w, duzina: D, donjaIvica: gore, vrhDonjeg: dole } = b
+  const delovi = [
+    glavni([[0, gore(0)], [D, gore(D)], [D, b.gornjaIvica(D)], [0, b.gornjaIvica(0)]]),
+    glavni([[0, b.dno(0)], [D, b.dno(D)], [D, dole(D)], [0, dole(0)]]),
+    glavni([[0, dole(0)], [Hp, dole(Hp)], [Hp, gore(Hp)], [0, gore(0)]], b.Wp),
+  ]
+  const ispuna = (tacke) => delovi.push({ tacke: T(tacke), sirina: w, boja: VIS_COLORS.binderCross })
+  for (const { t, glavna } of b.vertikale) if (!glavna) ispuna([[t - w / 2, dole(t - w / 2)], [t + w / 2, dole(t + w / 2)], [t + w / 2, gore(t + w / 2)], [t - w / 2, gore(t - w / 2)]])
+  for (const { t1, t2 } of b.dijagonale) {
+    const [p, q] = [[t1, dole(t1)], [t2, gore(t2)]]
+    const [dt, dy] = [q[0] - p[0], q[1] - p[1]]
+    const L = Math.hypot(dt, dy)
+    const presek = (pomak, ivica) => { // tačka ivice štapa na (kosoj) ivici pojasa
+      const [t0, y0] = [p[0] - (dy / L) * pomak, p[1] + (dt / L) * pomak]
+      const nagib = (ivica(1) - ivica(0))
+      const k = (ivica(t0) - y0) / (dy - nagib * dt)
+      return [t0 + k * dt, y0 + k * dy]
+    }
+    ispuna([presek(w / 2, dole), presek(-w / 2, dole), presek(-w / 2, gore), presek(w / 2, gore)])
+  }
+  // Ploče kojima se šrafi za stub hale ili za čelo bindera
+  const { visina, debljina, sirina, odVrha } = PLOCA_BINDERICA
+  const yGore = b.goreNaCelu ? b.osa(0) - (visina - b.H) / 2 : profilStuba.vrh - odVrha
+  for (const y of [yGore, b.osaDonja(0) + (visina - b.H) / 2].slice(0, b.brojPloca)) {
+    delovi.push({ tacke: T([[-debljina, y - visina / 2], [debljina, y - visina / 2], [debljina, y + visina / 2], [-debljina, y + visina / 2]]), sirina, boja: VIS_COLORS.anker })
   }
   return delovi
 }
@@ -741,8 +774,11 @@ function getCrtez({
   const [napred, pozadi] = strane
   const delovi = getBinderTacke(...argBindera({ width, padKrova, binderProfili, brojRoznjacaPoBinderu, streha, binder, saStrane, napred, pozadi, saNapred: true, saPozadi: true }))
   const [purlinH, purlinW] = parseProfileM(roznjacaTip, [60, 40])
+  const binderici = getBinderici({ mere: binder, streha, purlinW, saStrane })
+  for (const d of binderici) delovi.push(...getTackeBinderica(d, { vrh: (d.znak > 0 ? napred : pozadi).visina - height }))
+  const [profilStrehe] = parseProfileM(streha?.stub?.tip, [100, 100])
   const roznjace = getMestaRoznjaca({
-    mere: binder, width, broj: brojRoznjacaPoBinderu, padKrova, purlinW, prepustNapred: prepustPojasa(streha, 'napred'), prepustPozadi: prepustPojasa(streha, 'pozadi'), brojNaPrepustu: getBrojRoznjacaPrepusta,
+    mere: binder, width, broj: brojRoznjacaPoBinderu, padKrova, purlinW, prepustNapred: prepustKrova(streha, 'napred'), prepustPozadi: prepustKrova(streha, 'pozadi'), brojNaPrepustu: getBrojRoznjacaPrepusta,
   }).map(({ z, smer }) => {
     const n = smer * binder.ugao
     const [c, s] = [Math.cos(n), Math.sin(n)]
@@ -754,12 +790,20 @@ function getCrtez({
   return {
     height, roznjace,
     delovi: delovi.map((d) => ({ tacke: d.tacke, boja: d.boja, debljina: d.boja === VIS_COLORS.binderMain ? binder.H : d.sirina })),
-    stubovi: strane.map(({ z, profil, visina }) => ({ z, profil, visina })),
+    stubovi: [
+      ...strane.map(({ z, profil, visina }) => ({ z, profil, visina })),
+      ...(streha?.stub ? binderici.map(({ b, tKraj, visinaStuba }) => ({ z: b.z(tKraj), profil: profilStrehe, visina: height + visinaStuba })) : []),
+    ],
     boje: { stub: VIS_COLORS.post, roznjaca: VIS_COLORS.purlin },
     kote: {
       sirina: [-width / 2, width / 2],
       svetla: height + 0.55 * binder.donjeDno(0), // koliko ima mesta za spisak profila
-      visine: [{ visina: height, naPozitivnoj: false }, ...(binder.paralelna ? [{ visina: visaSvetla, naPozitivnoj: true }] : [])],
+      visine: [
+        { visina: height, naPozitivnoj: false, ...(binderici.some((d) => d.znak < 0) ? { z: pozadi.z } : {}) },
+        ...(binder.paralelna ? [{ visina: visaSvetla, naPozitivnoj: true, ...(binderici.some((d) => d.znak > 0) ? { z: napred.z } : {}) }] : []),
+        ...binderici.filter(({ b }) => b.duzina >= 2).map(({ znak, visinaIspod }) => ({ visina: height + visinaIspod, naPozitivnoj: znak > 0 })),
+      ],
+      strehe: binderici.map(({ b }) => [b.z(0), b.z(b.duzina)]),
       binder: binder.paralelna
         ? { z: 0, od: binder.donjeDno(0), do: binder.gornjaIvica(0) + purlinH, tekst: `rešetka ${binderVisinaCm} cm` }
         : { z: padKrova === 2 ? 0 : vrhBindera - width * 0.12, od: 0, do: binder.gornjaIvica(padKrova === 2 ? 0 : vrhBindera - width * 0.12) + purlinH, tekst: `binder ${Math.round(binder.vrh * 100)} cm` },
@@ -771,6 +815,8 @@ function getCrtez({
         ? [binderProfili[0] && { tekst: `Pojasevi ${naziv(binderProfili[0])}`, boja: VIS_COLORS.binderMain }]
         : [{ tekst: `Gornji pojas ${naziv(binderProfili[0])}`, boja: VIS_COLORS.binderMain }, { tekst: `Donji pojas ${naziv(getDonjiPojas(binderProfili))}`, boja: VIS_COLORS.binderMain }]),
       binderProfili[1] && { tekst: `Ispuna ${naziv(binderProfili[1])}`, boja: VIS_COLORS.binderCross },
+      binderici.length > 0 && { tekst: `Binderić ${naziv(streha.profili[0])}`, boja: VIS_COLORS.binderMain },
+      streha?.stub && { tekst: `Stub strehe ${naziv(streha.stub)}`, boja: VIS_COLORS.post },
       { tekst: `Rožnjače ${roznjacaTip.replace('x', '×')}×2,8, ${roznjace.length} kom`, boja: VIS_COLORS.purlin },
     ].filter(Boolean),
   }
@@ -811,8 +857,15 @@ function ShedStructure({
   const axisX = Array.from({ length: count }, (_, i) => (count > 1 ? ose.x((i * length) / (count - 1)) : 0))
 
   const profiliKljuc = (binderProfili || []).map((p) => p.tip).join('|')
-  const prepustNapred = prepustPojasa(streha, 'napred')
-  const prepustPozadi = prepustPojasa(streha, 'pozadi')
+  const prepustNapred = prepustKrova(streha, 'napred')
+  const prepustPozadi = prepustKrova(streha, 'pozadi')
+  const binderici = useMemo(
+    () => getBinderici({ mere: binder, streha, purlinW, saStrane }).map((d) => ({
+      ...d, delovi: getTackeBinderica(d, { vrh: (d.znak > 0 ? napred : pozadi).visina - height }).map((q) => ({ ...q, geometrija: napraviPrizmu(q.tacke, q.sirina) })),
+    })),
+    [JSON.stringify(streha), width, height, padKrova, (binderProfili || []).map((p) => p.tip).join('|'), binderVisinaCm, binderKrajCm, saStrane, stubTip, stubTipVisi, roznjacaTip] // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const [stubStrehe] = parseProfileM(streha?.stub?.tip, [100, 100])
   // Uvučen stub drži binder unutar raspona, pa iznad njega mora da stoji vertikala
   const osloniciBindera = [napred, pozadi].filter((st) => uvlacenjeStubova(streha, st.id) > 0).map((st) => st.z)
   const osloniciKljuc = osloniciBindera.join('|')
@@ -823,7 +876,7 @@ function ShedStructure({
   }))
   const [binderDelovi, binderNaNosacu] = useMemo(
     () => [napraviBinder(true, true), saStrane && imaResetke ? napraviBinder(false, resetkeStrane < 2) : null],
-    [binderVisinaCm, binderKrajCm, saStrane, imaResetke, resetkeStrane, stubSize, stubSizeV, stubSizeR, width, padKrova, profiliKljuc, brojRoznjacaPoBinderu, osloniciKljuc, prepustNapred, prepustPozadi] // eslint-disable-line react-hooks/exhaustive-deps
+    [streha?.tip, binderVisinaCm, binderKrajCm, saStrane, imaResetke, resetkeStrane, stubSize, stubSizeV, stubSizeR, width, padKrova, profiliKljuc, brojRoznjacaPoBinderu, osloniciKljuc, prepustNapred, prepustPozadi] // eslint-disable-line react-hooks/exhaustive-deps
   )
 
   // Rožnjače leže celom širinom na gornjem pojasu i nagnute su kao krov; krajnje ne prelaze ivicu bindera
@@ -884,6 +937,24 @@ function ShedStructure({
           />
         </Deo>
       ))}
+
+      {binderici.flatMap(({ id, b, znak, delovi, tKraj, visinaStuba }, j) => axisX.map((x, i) => {
+        const xb = x + (i === 0 ? -1 : i === count - 1 ? 1 : 0) * (stubSize - binder.W) / 2
+        return (
+          <Deo key={`streha-${id}-${i}`} faza="streha" red={(j * count + i) / Math.max(1, binderici.length * count - 1)} pomak={[0, 0, znak * 3]}>
+            <Binder position={[xb, slabTopY + height, 0]} delovi={delovi} />
+            {streha.stub && (
+              <>
+                <Post position={[x, slabTopY, b.z(tKraj)]} height={height + visinaStuba} size={stubStrehe} unutraX={i === 0 ? 1 : i === count - 1 ? -1 : 0} />
+                <mesh position={[x, slabTopY / 2, b.z(tKraj)]} receiveShadow>
+                  <boxGeometry args={[0.5, slabTopY, 0.5]} />
+                  <meshStandardMaterial color={VIS_COLORS.slab} roughness={0.95} metalness={0} />
+                </mesh>
+              </>
+            )}
+          </Deo>
+        )
+      }))}
 
       {strane.filter((st) => st.resetke).map((st) =>
         getResetkeDelovi(resetkeOse).map(({ a, b }, j, sve) => (
@@ -961,12 +1032,12 @@ const getDimensionGap = (length, width) => Math.max(0.45, Math.min(length, width
 
 // Prostor koji kamera mora da obuhvati: hala, ploča i kotirne linije
 function getSceneBounds(length, width, height, padKrova, streha, binderVisina = 0) {
-  const [prepustN, prepustP] = [prepustPojasa(streha, 'napred'), prepustPojasa(streha, 'pozadi')]
+  const [prepustN, prepustP] = [prepustKrova(streha, 'napred'), prepustKrova(streha, 'pozadi')]
   const visinaKrova = getVisinaKrova(width + (padKrova === 1 ? prepustN : 0), padKrova) + binderVisina + 0.4 // + pojasevi i rožnjača
   const gap = getDimensionGap(length, width)
   return new THREE.Box3(
     new THREE.Vector3(-length / 2 - SLAB_EDGE_INSET, 0, -width / 2 - Math.max(gap * 0.55 + 0.3, prepustP)),
-    new THREE.Vector3(length / 2 + gap + 0.4, SLAB_THICKNESS + height + visinaKrova, width / 2 + Math.max(gap + 0.4, prepustN)),
+    new THREE.Vector3(length / 2 + gap + 0.4, SLAB_THICKNESS + height + visinaKrova, width / 2 + Math.max(gap + 0.4, prepustN) + (streha?.tip === 'binder' && prepustN ? gap + 0.4 : 0)),
   )
 }
 
@@ -1237,7 +1308,7 @@ function DimensionTick({ from, to }) {
 }
 
 // Kotirne linije: D (dužina), Š (širina), V (visina) — sa strane okrenute ka kameri
-function DimensionAnnotations({ length, width, height, visinaVise = null, slabTopY, portal, view, labelsRef }) {
+function DimensionAnnotations({ length, width, height, strehaNapred = 0, strehaPozadi = 0, visinaVise = null, slabTopY, portal, view, labelsRef }) {
   const gap = getDimensionGap(length, width)
   const tick = 0.15
 
@@ -1248,7 +1319,7 @@ function DimensionAnnotations({ length, width, height, visinaVise = null, slabTo
   const yBase = slabTopY
   const yTop = slabTopY + height
 
-  const dZ = zMax + gap
+  const dZ = zMax + strehaNapred + gap
   const dY = yBase + 0.05
   const sX = xMax + gap
   const vX = xMax + gap * 0.55
@@ -1270,9 +1341,13 @@ function DimensionAnnotations({ length, width, height, visinaVise = null, slabTo
   const showV2 = showV && Boolean(visinaVise)
   const labelV2 = { text: `V = ${visinaVise?.toFixed(2)} m`, position: [xV2, (yBase + yVise) / 2, vZ2] }
 
+  // Binderić strehe: nastavak kote širine
+  const strehe = [[zMax, zMax + strehaNapred], [zMin - strehaPozadi, zMin]].filter(([a, b]) => showS && b - a > 0.01)
+    .map(([a, b]) => ({ a, b, text: `Streha = ${Math.round((b - a) * 100) / 100} m`, position: [sX, dY, (a + b) / 2] }))
+
   // Iste kote se crtaju i na kopiranoj slici
   useEffect(() => {
-    labelsRef.current = [showD && labelD, showS && labelS, showV && labelV, showV2 && labelV2].filter(Boolean)
+    labelsRef.current = [showD && labelD, showS && labelS, showV && labelV, showV2 && labelV2, ...strehe].filter(Boolean)
   })
 
   return (
@@ -1293,6 +1368,13 @@ function DimensionAnnotations({ length, width, height, visinaVise = null, slabTo
           <DimensionLabel position={labelS.position} portal={portal}>{labelS.text}</DimensionLabel>
         </>
       )}
+      {strehe.map(({ a, b, text, position }) => (
+        <Fragment key={a}>
+          <DimensionTick from={[sX, dY, a]} to={[sX, dY, b]} />
+          {[a, b].map((z) => <DimensionTick key={z} from={[sX - tick, dY, z]} to={[sX + tick, dY, z]} />)}
+          <DimensionLabel position={position} portal={portal}>{text}</DimensionLabel>
+        </Fragment>
+      ))}
       {showV && (
         <>
           <DimensionTick from={[vX, yBase, vZ]} to={[vX, yTop, vZ]} />
@@ -1708,12 +1790,14 @@ export default function Shed3DVisualization({
   const montazaT = useRef(0)
   const montazaKlizac = useRef(null)
   montazaPustenaRef.current = montazaPustena
-  const redovaRoznjaca = brojRoznjacaPoBinderu + getBrojRoznjacaPrepusta(prepustPojasa(streha, 'napred')) + getBrojRoznjacaPrepusta(prepustPojasa(streha, 'pozadi'))
+  const redovaRoznjaca = brojRoznjacaPoBinderu + getBrojRoznjacaPrepusta(prepustKrova(streha, 'napred')) + getBrojRoznjacaPrepusta(prepustKrova(streha, 'pozadi'))
   const planUlaz = JSON.stringify({
     ankera: brojAnkerPloca,
     stubova: brojStubova + kalkanskihPocetak + kalkanskihKraj,
     resetki: imaResetke ? getResetkeDelovi(resetkeOse).length * resetkeStrane : 0,
     bindera: brojBindera,
+    binderica: brojBindera * (['napred', 'pozadi'].filter((id) => duzinaBinderica(streha, id) > 0).length),
+    stubovaStrehe: Boolean(streha?.stub),
     redovaRoznjaca,
     komadaURedu: getKomadiRoznjace(length).length,
     opisKomada: opisKomadaRoznjace(length),
@@ -1828,7 +1912,7 @@ export default function Shed3DVisualization({
   )
 
   const bounds = getSceneBounds(length, width, height, padKrova, streha, (binderVisinaCm || binderKrajCm) / 100)
-  const fitKey = `${length}|${width}|${height}|${padKrova}|${binderVisinaCm}|${binderKrajCm}|${prepustPojasa(streha, 'napred')}|${prepustPojasa(streha, 'pozadi')}|${view}|${refitCount}`
+  const fitKey = `${length}|${width}|${height}|${padKrova}|${binderVisinaCm}|${binderKrajCm}|${prepustKrova(streha, 'napred')}|${prepustKrova(streha, 'pozadi')}|${view}|${refitCount}`
   const izbor = (izabrano) => `min-h-[44px] flex-1 whitespace-nowrap px-1.5 text-sm font-medium ${izabrano ? 'bg-black text-white' : 'text-gray-900'}`
   const obloge = [null, ...Object.keys(OBLOGA_PRIKAZ)]
 
@@ -1919,6 +2003,8 @@ export default function Shed3DVisualization({
                 length={length}
                 width={width}
                 height={height}
+                strehaNapred={duzinaBinderica(streha, 'napred')}
+                strehaPozadi={duzinaBinderica(streha, 'pozadi')}
                 visinaVise={visinaVise}
                 slabTopY={SLAB_THICKNESS}
                 portal={containerRef}

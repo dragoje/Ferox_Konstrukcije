@@ -7,7 +7,7 @@ import { bojaIskoriscenosti, iskoriscenostUToku, tokOpterecenja, TRAJANJE } from
 import { dovoljno, udeoTekst } from './sigurnost'
 
 const zarez = (v) => v.toFixed(1).replace('.', ',')
-const VRSTE = { gornji: 'Gornji pojas', donji: 'Donji pojas', ispuna: 'Ispuna', stub: 'Stubovi', kalkanski: 'Kalkanski stub', kosnik: 'Kosnici' }
+const VRSTE = { gornji: 'Gornji pojas', donji: 'Donji pojas', ispuna: 'Ispuna', streha: 'Binderić strehe', stub: 'Stubovi', stubStrehe: 'Stub strehe', kalkanski: 'Kalkanski stub', kosnik: 'Kosnici' }
 
 /**
  * Jedan ram (binder i njegovi stubovi) iz podataka za animaciju: najopterećeniji među ramovima koji imaju oba stuba.

@@ -9,11 +9,11 @@ import { readFileSync } from 'node:fs'
 import { MESTA, teretZaMesto, raspakujNaselja, nadjiNaselja, blizuCega, razdaljina } from '../lib/statika/mesta.js'
 import { nadjiStopu, proveriStopu, preporuciTemelje } from '../lib/statika/temelji.js'
 import { izracunajStatiku } from '../lib/statika/index.js'
-import { getKomadiRoznjace, opisKomadaRoznjace, getBinderSaKrajem, getBinderMere, getVisinaNaKraju, KRAJ_BINDERA } from '../lib/halaGeometrija.js'
+import { getKomadiRoznjace, opisKomadaRoznjace, getBinderSaKrajem, getBinderMere, getVisinaNaKraju, getBinderici, KRAJ_BINDERA } from '../lib/halaGeometrija.js'
 import { dovoljnoZaTekst, kolikoDrzi, periodSnega, periodVetra, tekstNosivosti, zatvorenostHale } from '../lib/nosivostTekst.js'
 import { presekZatege } from '../lib/statika/model.js'
 import { vezaStuba } from '../lib/statika/spoj.js'
-import { STUBOVI_PO_DUZINI, STUBOVI_KALKAN_MANJI, BINDERI_PO_SIRINI, BINDERI_PARALELNI, ROZNJACE, RESETKE } from '../data/konstrukcijaData.js'
+import { STUBOVI_PO_DUZINI, STUBOVI_KALKAN_MANJI, BINDERI_PO_SIRINI, BINDERI_PARALELNI, ROZNJACE, RESETKE, PROFILI_BINDERICA } from '../data/konstrukcijaData.js'
 import {
   getLetveRaspored, getZategeRaspored, getResetkeRaspored, getResetkeDelovi, getStubLengthFromShedHeight, getSuggestedBrojBindera,
   getZategePoDuzini, getSuggestedStubIndex, getSuggestedStubKalkanIndex, getSuggestedTipRoznjace, getWidthCategory,
@@ -623,4 +623,44 @@ test('duboko uvučeni stubovi: samoprovera, konzola se spušta, a predugačka ne
   for (const r of [kratka, duga, preduga, racun(3, 3), racun(4, 0)]) assert.ok(r.kontrole.ok)
   assert.ok(duga.ugibi.binder.mm > 10 && preduga.ugibi.binder.mm > 2 * duga.ugibi.binder.mm)
   assert.ok(naj(preduga) > 1 && naj(preduga) > naj(duga) && naj(duga) > naj(kratka))
+})
+
+test('binderić strehe: mere, cena i sile prema ručnom računu', () => {
+  const { profili } = PROFILI_BINDERICA[0]
+  const kraj = { tip: '100x100', debljina: '2.8mm' }
+  const streha = (napred, pozadi, stub = null) => ({ tip: 'binder', napred, pozadi, profili, stub })
+  for (const cfg of [
+    { length: 12, width: 9, height: 3, streha: streha(4, 0) }, { length: 12, width: 9, height: 3, streha: streha(0, 4, kraj), zatege: true },
+    { length: 16, width: 8, height: 4, pad: 1, streha: streha(3, 2, kraj), kal: 1, letve: true }, { length: 15, width: 6, height: 4, streha: streha(5, 5, kraj) },
+  ]) assert.ok(izracunajStatiku(hala(cfg)).kontrole.ok, JSON.stringify(cfg))
+  for (const binderSaStrane of [false, true]) assert.ok(izracunajStatiku(paralelna({ width: 12, streha: streha(3, 3, kraj), binderSaStrane })).kontrole.ok)
+
+  // Konzola: sila u gornjoj ploči × razmak ploča = moment snega sa strehe, zbirno za sve bindere
+  const { model: m, resenje } = izracunajStatiku(hala({ length: 12, width: 9, height: 3, streha: streha(4, 0) }))
+  const iS = m.slucajevi.findIndex((x) => x.vrsta === 'S')
+  const ploce = m.stapovi.map((x, e) => ({ x, e })).filter(({ x }) => x.plocaStrehe)
+  assert.equal(ploce.length, 2 * m.X.length)
+  const y = (vrsta) => m.cvorovi[ploce.find(({ x }) => x.plocaStrehe === vrsta).x.i].y
+  const zVert = m.cvorovi[ploce[0].x.i].z
+  const N = ploce.filter(({ x }) => x.plocaStrehe === 'gornji').reduce((z, { e }) => z + (resenje.sile[iS][e][6] - resenje.sile[iS][e][0]) / 2, 0)
+  const M = m.pripada.reduce((z, p) => z + m.mesta.filter((q) => q.naPrepustu).reduce((u, q) => u + 0.8 * m.sk * p * q.sirina * (q.z - zVert), 0), 0)
+  blizu(N * (y('gornji') - y('donji')), M, 0.005)
+
+  // Krov ide dalje istim nagibom, donji pojas je vodoravan, a uz višu stranu jedne vode se binderić šrafi na čelo bindera
+  const mere = (pad) => getBinderMere(8, pad, BINDERI_PO_SIRINI['8'][0].profili)
+  const [d] = getBinderici({ mere: mere(2), streha: streha(4, 0), purlinW: 0.04 })
+  blizu(d.b.gornjaIvica(0) - d.b.gornjaIvica(4), 4 * Math.tan(Math.PI / 18))
+  blizu(d.b.dno(0), d.b.dno(4))
+  assert.equal(d.b.naCelu, false)
+  assert.equal(getBinderici({ mere: mere(1), streha: streha(3, 0), purlinW: 0.04 })[0].b.naCelu, true)
+
+  // Cena: binderići po kg, 4 reda rožnjača više, i stubovi na kraju; bez strehe cena ostaje ista
+  const ulaz = {
+    length: 20, width: 10, padKrova: 2, brojBindera: 6, stub: STUBOVI_PO_DUZINI['4'][1], binder: BINDERI_PO_SIRINI['10'][0], roznjaca: ROZNJACE['80x40']['2.8'], pricePerKg: 1.6, cenaMaterijalaPoKg: 0.93,
+  }
+  const bez = izracunajKonstrukciju(ulaz)
+  assert.equal(bez.ukupnaCena, 5350)
+  const stub = STUBOVI_PO_DUZINI['4'][0]
+  const sa = izracunajKonstrukciju({ ...ulaz, streha: streha(4, 0, kraj), binderici: [{ masa: 80, stub, ankerPloca: 30 }], includeAnkerPloca: true, ankerPlocaCena: 0 })
+  blizu(sa.ukupnaCenaPreZaokruzivanja - bez.ukupnaCenaPreZaokruzivanja, 6 * 80 * 1.6 + 4 * 20 * ROZNJACE['80x40']['2.8'].cenaPoMetru + 6 * (stub.tezina * 1.6 + stub.ploca + 30))
 })

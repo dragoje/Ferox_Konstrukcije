@@ -77,8 +77,9 @@ export function nacrtajBinder(ctx, w, h, crtez, { font, prikaz = { k: 1, x: 0, y
   }
   const odmak = pismo * 2.3
   kota(X(kote.sirina[0]), Y(0) + pismo * 1.75, X(kote.sirina[1]), Y(0) + pismo * 1.75, `${zarez(Math.abs(kote.sirina[1] - kote.sirina[0]))} m`)
-  for (const { visina, naPozitivnoj } of kote.visine) {
-    const x = naPozitivnoj ? X(zMax) - odmak : X(zMin) + odmak
+  for (const [a, b] of kote.strehe || []) kota(X(a), Y(0) + pismo * 1.75, X(b), Y(0) + pismo * 1.75, `${zarez(Math.abs(b - a))} m`)
+  for (const { visina, naPozitivnoj, z: zStuba } of kote.visine) {
+    const x = zStuba != null ? X(zStuba) + (naPozitivnoj ? -1 : 1) * odmak : naPozitivnoj ? X(zMax) - odmak : X(zMin) + odmak
     kota(x, Y(0), x, Y(visina), `${zarez(visina)} m`)
   }
   // Visina samog bindera, sa crticama do gornje i donje ivice
@@ -111,7 +112,7 @@ export function nacrtajBinder(ctx, w, h, crtez, { font, prikaz = { k: 1, x: 0, y
   if (prikaz.k < 1.3 && prostor > red * (legenda.length + 0.6)) {
     ctx.textAlign = 'left'
     const sirina = Math.max(...legenda.map((l) => ctx.measureText(l.tekst).width)) + pismo * 1.3
-    const xl = cx - sirina / 2
+    const xl = (kote.strehe?.length ? X(0) : cx) - sirina / 2
     let y = Y(0) - prostor / 2 - ((legenda.length - 1) * red) / 2
     // Uvučen stub ume da prođe baš tuda, pa spisak dobija belu podlogu
     ctx.fillStyle = '#ffffff'
