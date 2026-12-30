@@ -656,11 +656,11 @@ test('binderić strehe: mere, cena i sile prema ručnom računu', () => {
 
   // Cena: binderići po kg, 4 reda rožnjača više, i stubovi na kraju; bez strehe cena ostaje ista
   const ulaz = {
-    length: 20, width: 10, padKrova: 2, brojBindera: 6, stub: STUBOVI_PO_DUZINI['4'][1], binder: BINDERI_PO_SIRINI['10'][0], roznjaca: ROZNJACE['80x40']['2.8'], pricePerKg: 1.6, cenaMaterijalaPoKg: 0.93,
+    length: 20, width: 10, padKrova: 2, brojBindera: 6, stub: STUBOVI_PO_DUZINI['4'][1], binder: BINDERI_PO_SIRINI['10'][0], roznjaca: ROZNJACE['80x40']['2.8'], pricePerKg: 1.65, cenaMaterijalaPoKg: 0.94,
   }
   const bez = izracunajKonstrukciju(ulaz)
-  assert.equal(bez.ukupnaCena, 5350)
+  assert.equal(bez.ukupnaCena, 5550)
   const stub = STUBOVI_PO_DUZINI['4'][0]
   const sa = izracunajKonstrukciju({ ...ulaz, streha: streha(4, 0, kraj), binderici: [{ masa: 80, stub, ankerPloca: 30 }], includeAnkerPloca: true, ankerPlocaCena: 0 })
-  blizu(sa.ukupnaCenaPreZaokruzivanja - bez.ukupnaCenaPreZaokruzivanja, 6 * 80 * 1.6 + 4 * 20 * ROZNJACE['80x40']['2.8'].cenaPoMetru + 6 * (stub.tezina * 1.6 + stub.ploca + 30))
+  blizu(sa.ukupnaCenaPreZaokruzivanja - bez.ukupnaCenaPreZaokruzivanja, 6 * 80 * 1.65 + 4 * 20 * ROZNJACE['80x40']['2.8'].cenaPoMetru + 6 * (stub.tezina * 1.65 + stub.ploca + 30))
 })

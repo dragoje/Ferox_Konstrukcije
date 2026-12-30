@@ -10,7 +10,7 @@
  *   tezina   = kg/m × dužina stuba, zaokruženo naviše (upisane vrednosti su 0–5 % iznad teorije)
  *              stub od 2,5 m se računa kao stub od 3 m (pola šipke od 6 m)
  *   dodatnaTezina = otpad od šipke od 6 m: stub 4,5 m → 1,5 m otpada, stub 5 m → 1 m otpada;
- *              računa se samo kad je čekirano "Uračunaj otpad", po nabavnoj ceni gvožđa (0,93 €/kg = 109 din/kg, decembar 2026)
+ *              računa se samo kad je čekirano "Uračunaj otpad", po nabavnoj ceni gvožđa (0,94 €/kg = 111 din/kg, decembar 2026)
  *   ploca    = cena ploče u €, zavisi samo od veličine: 100x100 = 10, 120x120 = 15, 150x150 = 24
  *   cena stuba = tezina × cena po kg + dodatnaTezina × cena materijala po kg + ploca
  *   predlozeno: true → opcija koja se automatski bira za tu visinu
@@ -956,13 +956,13 @@ export const RESETKE = [ // novo — masa se računa iz profila, dužine i visin
 
 // --- Podaci rožnjača (masa u kg po metru), od najlakše ka najtežoj ---
 export const ROZNJACE = {
-  '60x40': { '2.8': { masa: 4, cenaPoMetru: 6 } },
-  '80x40': { '2.8': { masa: 5.0, cenaPoMetru: 8.35 } },
-  '80x60': { '2.8': { masa: 6.0, cenaPoMetru: 10 } },
-  '100x50': { '2.8': { masa: 6.3, cenaPoMetru: 10.5 } }, // novo
-  '100x60': { '2.8': { masa: 6.8, cenaPoMetru: 12 } },
-  '120x60': { '2.8': { masa: 7.7, cenaPoMetru: 12.9 } }, // novo
-  '120x80': { '2.8': { masa: 8.5, cenaPoMetru: 14.2 } }, // novo
+  '60x40': { '2.8': { masa: 4, cenaPoMetru: 6.25 } },
+  '80x40': { '2.8': { masa: 5.0, cenaPoMetru: 8.6 } },
+  '80x60': { '2.8': { masa: 6.0, cenaPoMetru: 10.25 } },
+  '100x50': { '2.8': { masa: 6.3, cenaPoMetru: 10.75 } }, // novo
+  '100x60': { '2.8': { masa: 6.8, cenaPoMetru: 12.25 } },
+  '120x60': { '2.8': { masa: 7.7, cenaPoMetru: 13.15 } }, // novo
+  '120x80': { '2.8': { masa: 8.5, cenaPoMetru: 14.45 } }, // novo
 }
 
 // --- Cene anker ploča po dimenzijama stubova ---

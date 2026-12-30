@@ -68,8 +68,8 @@ import {
 import { addProjekat } from '@/lib/projektiStorage'
 import { getDonjiPojas, getBinderMere, getBinderici, parseProfileM, getBinderSaKrajem, getVisinaNaKraju, KRAJ_BINDERA } from '@/lib/halaGeometrija'
 
-const DEFAULT_CENA_PO_KG = 1.6
-const DEFAULT_CENA_MATERIJALA_PO_KG = 0.93 // 109 din/kg, decembar 2026
+const DEFAULT_CENA_PO_KG = 1.65
+const DEFAULT_CENA_MATERIJALA_PO_KG = 0.94 // 111 din/kg, 30. decembar 2026
 const DEFAULT_CENA_LETVI_PO_KG = 1.45
 const DEFAULT_CENA_ZATEGA_PO_KG = 1.4
 const MAPS_LINK = 'https://maps.app.goo.gl/4Gc6WEnsANG1E5Ya7'
